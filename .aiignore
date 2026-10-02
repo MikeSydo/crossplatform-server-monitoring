@@ -1,0 +1,40 @@
+﻿# IDE and local user settings
+.idea/
+*.iml
+*.user
+*.suo
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+appsettings.Development.json
+appsettings.Local.json
+secrets/
+certs/
+*.pfx
+*.pem
+*.key
+
+# Build output and dependencies
+**/bin/
+**/obj/
+**/node_modules/
+**/dist/
+**/coverage/
+TestResults/
+
+# Logs and local databases
+logs/
+*.log
+*.db
+*.sqlite
+*.sqlite3
+
+# Coursework experiment artifacts
+research/
+*.parquet
+
+# Generated local files
+tmp/
+temp/
