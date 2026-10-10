@@ -13,6 +13,6 @@ globs:
 - Get the current user and role from GET /api/auth/me. Role-aware rendering only hides controls. Never treat it as security.
 - A 401 response sends the user to the login screen. A 403 shows a clear permission message.
 - Show an enrollment code only once, right after creation, and never put it in a URL or log.
-- Implement exactly the required screens: login, host list with online/offline status, host detail with current values and time-series charts, agent enrollment (create host and obtain its one-time enrollment code). The Admin users screen is Proposed and needs approval first.
+- Implement exactly the required screens: login, host list with online/offline status, host detail with current values and time-series charts, agent enrollment (create host and obtain its one-time enrollment code), and the Admin-only users screen (create user, set role, disable).
 - Keep the UI operational, not analytical. Do not add custom analytical views, error-bound plotters, or research dashboards.
-- Do not add new runtime dependencies (state management, charting, routing, etc.) without asking first. react-router and @mui/x-charts are Proposed, not approved. Prefer MUI and existing patterns.
+- Approved dependencies: react-router, @mui/x-charts, Vitest, Testing Library. Do not add any other runtime dependency (state management, styling, etc.) without asking first. Prefer MUI and existing patterns.

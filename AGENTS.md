@@ -60,16 +60,16 @@ Monitored host
 - Ingest endpoint for agent batches: validate, decode, reconstruct, store. Idempotent by batch ID.
 - Query endpoints for the frontend: hosts, host status, metric series.
 - Two authentication schemes, one per channel: cookie session for users (roles `Admin` and `Viewer`) and agent token for agents. Each endpoint group names its scheme and policy explicitly.
-- Agent enrollment (one-time code exchanged for an agent token) and token revocation.
+- Agent enrollment (one-time code exchanged for an agent token), token revocation, and user management for Admins.
 - Simple deployment: the whole application must be runnable with a single command (for example Docker Compose).
 
 ### 3.3 Frontend (Web UI)
 
 - Operational dashboard, not an analytics tool.
-- Required screens: login, host list with online/offline status, host detail with current values and time-series charts of stored metrics, agent enrollment (create a host and obtain its one-time enrollment code).
+- Required screens: login, host list with online/offline status, host detail with current values and time-series charts of stored metrics, agent enrollment (create a host and obtain its one-time enrollment code), and an Admin-only users screen (create user, set role, disable).
 - The UI consumes the backend API only, from the same origin, with the session cookie. It never talks to the database directly and never stores credentials in JavaScript-accessible storage.
 - Keep the UI simple and consistent. Do not build custom analytical views or error-bound plotters.
-- Frontend stack is fixed (see 2.1). New runtime dependencies (routing, charting, state management) need developer approval before they are added.
+- Frontend stack is fixed (see 2.1). Approved additions: `react-router` (routing), `@mui/x-charts` (charts), Vitest and Testing Library (tests). Any other new dependency needs developer approval first.
 
 ### 3.4 Data
 
@@ -88,6 +88,7 @@ Monitored host
 Rules:
 - The agent and backend reference `Monitoring.Shared`. They never reference each other.
 - Do not add new projects without asking.
+- Folder layout inside the projects is described in `ARCHITECTURE.md` section 10.
 
 ## 5. Technical Rules (.NET 10, C# 12)
 

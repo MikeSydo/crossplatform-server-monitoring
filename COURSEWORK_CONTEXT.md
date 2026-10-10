@@ -88,12 +88,11 @@ Must-have:
 - HTTP POST batch transport with binary header.
 - Backend: ingest, decoding, reconstruction, query API.
 - Authentication for users and agents, agent enrollment, global roles `Admin` and `Viewer` enforced on the server.
-- Web UI: login, host list and status, host detail with metric charts.
+- Web UI: login, host list and status, host detail with metric charts, agent enrollment, Admin users screen (create user, set role, disable).
 - xUnit tests: codec round trip, error bound compliance.
 
 Should-have:
 - Local SQLite buffer on the agent for batch retention during network loss.
-- Minimal Admin-only users screen (create user, set role, disable). Pending developer approval.
 
 Could-have:
 - PMC filter as an extra benchmark.

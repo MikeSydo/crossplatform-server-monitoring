@@ -2,7 +2,7 @@
 
 Agent-side pipeline detail. It extends `COURSEWORK_CONTEXT.md` (A5 and part B) and `AGENTS.md` and does not repeat them. System-level flows are in `ARCHITECTURE.md`.
 
-Status markers: unmarked statements are decided. "Proposed" items need developer approval before implementation. The envelope layout in section 6 is a draft until the first implementation fixes protocol version 1.
+Status markers: unmarked statements are decided. "Proposed" items need developer approval before implementation. The envelope layout in section 6 is approved but stays a draft until the first implementation fixes protocol version 1.
 
 ## 1. Stages
 
@@ -89,7 +89,7 @@ Values (XOR with the previous value bits):
 
 ## 6. S4 Batch envelope (draft v1)
 
-Little-endian, written with `BinaryPrimitives` on spans. Fields named in `COURSEWORK_CONTEXT.md` are decided. Fields marked Proposed are not approved.
+Little-endian, written with `BinaryPrimitives` on spans. All fields below are approved. Items still Proposed are listed in section 8.
 
 Header, 37 bytes:
 
@@ -100,9 +100,9 @@ Header, 37 bytes:
 | algorithm ID | 1 | decided |
 | host ID (UUID) | 16 | decided |
 | batch ID (UUID v7) | 16 | decided |
-| series count | 1 | Proposed |
+| series count | 1 | decided |
 
-Series section, 11 bytes plus stream, repeated `series count` times (all Proposed):
+Series section, 11 bytes plus stream, repeated `series count` times:
 
 | Field | Size |
 |---|---|
@@ -131,7 +131,6 @@ Series section, 11 bytes plus stream, repeated `series count` times (all Propose
 | Item | Effect | Note |
 |---|---|---|
 | Round-in-range Swing knot values | Choose the value with the fewest significant mantissa bits inside the allowed interval. The error guarantee is unchanged. Gorilla XOR benefits directly | Could be a separate algorithm ID so both variants are compared on the same traces |
-| Per-series envelope sections | Carry epsilon and counters needed for the X calculation | Section 6 |
 | Heartbeat batches | Distinguishes a flat signal from a dead agent | Section 6 |
 | Cross-batch Gorilla state | Saves the first-knot bytes per stream | Rejected for now: one lost batch would make later batches undecodable |
 

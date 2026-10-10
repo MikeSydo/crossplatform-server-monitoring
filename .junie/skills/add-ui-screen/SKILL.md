@@ -14,8 +14,8 @@ Use this skill when adding or modifying a screen in `Monitoring.Web`.
     - login;
     - host list and online/offline status;
     - host detail with current values and time-series charts;
-    - agent enrollment (create host, show the one-time enrollment code).
-   The Admin users screen is Proposed. Do not build it without approval.
+    - agent enrollment (create host, show the one-time enrollment code);
+    - Admin users screen (create user, set role, disable).
 3. Locate the existing routing, theme, API client, authentication state, and shared components.
 4. Confirm that the backend endpoint and response contract already exist.
 
@@ -34,7 +34,7 @@ Use this skill when adding or modifying a screen in `Monitoring.Web`.
 - Keep the screen operational and concise.
 - For charts, display stored metric series without adding research analytics or error-bound plotters. Request at most the number of points the chart can draw (`maxPoints`) and render gaps as breaks.
 - Preserve keyboard accessibility, readable labels, and responsive layout.
-- Avoid adding runtime dependencies. `react-router` and `@mui/x-charts` are Proposed, not approved. Ask before introducing routing, state-management, charting, or styling packages.
+- Approved dependencies: `react-router`, `@mui/x-charts`, Vitest, Testing Library. Ask before introducing any other runtime dependency (state management, styling, etc.).
 
 ## Required verification
 
