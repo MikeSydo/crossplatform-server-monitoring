@@ -28,7 +28,7 @@ Use this skill when implementing or changing `ILossyFilter`, `SwingFilter`, `Dea
 - Do not perform research aggregation or X/Y calculations in the application.
 - Avoid unnecessary allocations in the sampling and filtering hot path.
 - Preserve deterministic behavior for identical input sequences.
-- Value-rounding inside the allowed interval is Proposed. Do not implement it without approval.
+- Value-rounding inside the allowed interval is approved only as a phase 3 experiment, as a separate algorithm ID (see `GOAL.md`, decision A14). Do not implement it in earlier phases.
 
 ## Required tests
 

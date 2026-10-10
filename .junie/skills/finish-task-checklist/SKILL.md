@@ -19,7 +19,8 @@ Use this skill before declaring an implementation task complete.
 8. Check that secrets, tokens, enrollment codes, credentials, and personal machine paths are not present in changed files, logs, or test output.
 9. Verify that documentation is updated in the right place when a public contract, protocol, schema, endpoint, or behavior changed, and that no fact is duplicated across documents.
 10. Confirm that no item marked Proposed in the detail documents was implemented without approval.
-11. Report the commands executed and their results.
+11. Update `GOAL.md`: tick the verified task, add a Progress log line with the evidence, update Current focus, and list any temporary shortcut introduced.
+12. Report the commands executed and their results.
 
 ## Stop conditions
 

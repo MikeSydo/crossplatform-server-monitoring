@@ -4,6 +4,7 @@ trigger: always_on
 
 # Planning and execution
 
+- Read `GOAL.md` first. Work on the current phase only, and update its checkboxes, Current focus, and Progress log when a task is verified. Do not start a later phase before the developer confirms the gate.
 - Classify work as small, ordinary, or architectural before editing.
 - For small work, state the intended files and verification briefly. For ordinary work, provide a concise implementation plan. For architectural work, stop for explicit approval before changing boundaries, protocols, schemas, authentication, or dependencies.
 - Changes to authentication schemes, token or code handling, roles, the batch envelope, or the database schema are architectural.

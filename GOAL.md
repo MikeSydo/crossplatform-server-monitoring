@@ -1,0 +1,234 @@
+# GOAL.md
+
+Goal and progress tracker. Read this file first to learn what is done and what is next. Scope, protocol, and research definitions stay in `COURSEWORK_CONTEXT.md`. Design detail is in `ARCHITECTURE.md` and `TELEMETRY_PIPELINE.md`. Rules are in `AGENTS.md`.
+
+## How to use this file (for AI tools and the team)
+
+- Work on the first phase whose status is not `done`. Do not start a later phase until the developer confirms the gate of the current one.
+- Tick a task (`[x]`) only after it is verified: code builds, relevant tests pass, and the check named in the task was run. Add one line of evidence in the Progress log.
+- When a task changes scope, a contract, or a decision, update the detail documents too and record the decision in the Decisions log.
+- Keep `Current focus` accurate. Update the phase `Status` line (`not started`, `in progress`, `done`).
+- Do not invent tasks silently. Ask the developer before adding scope.
+- Temporary shortcuts (open endpoints, dev seeds) are marked `TODO(phase N)` in code and listed under Temporary shortcuts below, so they cannot be forgotten.
+
+## Goal
+
+Deliver before the coursework defense a working cross-platform monitoring system with measured results:
+
+1. An agent that collects CPU, RAM, disk, and network metrics, reduces telemetry at the source (error-bounded filter, anchors, Gorilla), and sends it to a backend.
+2. A backend that authenticates agents, decodes and stores data in PostgreSQL + TimescaleDB, and serves it to a web UI.
+3. A web UI for host status and metric charts, behind user authentication with roles.
+4. Evidence for the research question in `COURSEWORK_CONTEXT.md` B1: traffic reduction X per metric type, always reported together with the error Y_max <= epsilon.
+
+Priority order if time runs out: phases 1 to 3 are the coursework core (pipeline, storage, measured results). Phases 4 and 5 make it a usable system. Phase 6 is optional polish.
+
+## Current focus
+
+- Phase: 1
+- Next task: 1.1
+- Blockers: none
+
+## Phase overview
+
+| Phase | Name | Status | Gate to next phase |
+|---|---|---|---|
+| 1 | Minimal backend, mock data, two ingest variants, primary analysis | not started | Tests pass, both endpoints store correct data, primary analysis recorded |
+| 2 | Agent and agent authentication | not started | Real agent enrolls, sends batches, data stored correctly |
+| 3 | Secondary analysis on real agent data | not started | Final demo numbers recorded |
+| 4 | Minimal frontend without user authentication | not started | Host list and charts work against real data |
+| 5 | User authentication, roles, enrollment and users screens | not started | Login, roles, and lockdown of open endpoints verified |
+| 6 | Deployment and distribution (if time allows) | not started | Install and run from published artifacts |
+
+---
+
+## Phase 1. Minimal backend, mock data, two ingest variants, primary analysis
+
+Status: not started
+
+Purpose: prove the pipeline and the storage with deterministic mock data before any real agent exists. If phases 2 to 4 run out of time, the primary analysis alone must be enough to present the research result.
+
+Tasks:
+
+- [ ] 1.1 Clean the scaffold: remove `Class1.cs` and `UnitTest1.cs`, create the `Monitoring.Shared` folders from `ARCHITECTURE.md` section 10.
+- [ ] 1.2 `docker-compose.yml` with the `db` service (TimescaleDB, pinned tag, health check, volume) and `.env.example`.
+- [ ] 1.3 Shared: `MetricPoint`, `MetricKind`, `BitWriter`, `BitReader` with round-trip tests.
+- [ ] 1.4 Shared: Gorilla encoder state, encoder, decoder with the boundary tests from `TELEMETRY_PIPELINE.md` section 9.
+- [ ] 1.5 Shared: `ILossyFilter`, `SwingFilter`, `DeadbandFilter`, `PassThroughFilter`, `AnchorPolicy`, `SignalReconstructor`, with error-bound tests (Y_max <= epsilon) including anchors and the Deadband counterexample.
+- [ ] 1.6 Shared: `AlgorithmId`, `BatchHeader`, `SeriesSection`, `BatchEnvelope` (write and parse) with round-trip and rejection tests. Include the raw-binary algorithm for the baseline endpoint and batches with zero series sections (idle heartbeat, decision A12).
+- [ ] 1.7 Backend: `MonitoringDbContext`, entities, and migrations for the `telemetry` schema and the minimal `app.host`, hypertable and compression via raw SQL, lookup seed (`metric_kind`, `codec_algorithm`). Verify on a clean database.
+- [ ] 1.8 Backend: ingest service and the optimized endpoint `POST /api/agent/batches`: validate, decode, reconstruct by algorithm ID, store samples and per-series counters, idempotent by batch ID, one transaction. A batch with zero series is accepted and only updates `host.last_seen_at`.
+- [ ] 1.9 Backend: baseline endpoint `POST /api/agent/batches/raw`: the same envelope with the raw-binary algorithm (16 bytes per point, no filter, no Gorilla), the same storage path and counters, so X is measured between two real endpoints.
+- [ ] 1.10 Mock data: deterministic generator of CPU, RAM, disk, and network traces (fixed seeds, steps, noise, plateaus, gaps) and the feeder from decision A8. It sends the same trace to both endpoints as two dev hosts (raw and optimized) and exports the original trace to `research/` for the error calculation.
+- [ ] 1.11 Dev host seeding, no authentication. Mark `TODO(phase 2)`.
+- [ ] 1.12 Backend tests: valid batch on both endpoints, invalid payload, truncated stream, unknown algorithm, duplicate batch ID, host mismatch, zero-series batch, raw and optimized reconstruction equal within epsilon.
+- [ ] 1.13 Verification run: build, all tests, feed the mock trace, check row counts, `payload_bytes`, and counters in the database.
+- [ ] 1.14 Primary analysis (outside the application, in `research/`): SQL for X per metric kind from `payload_bytes` and from streams only, Python notebook for Y_max, Y_norm, MAE, RMSE against the exported original traces, sweep over epsilon and filter (Swing, Deadband, none), flush interval comparison (10, 20, 30 s), plots, and a short written summary in the Results log.
+
+Exit criteria:
+
+- All unit and backend tests pass and the error bound holds for every reported configuration.
+- Both endpoints store identical-quality data and the counters allow the X calculation by SQL.
+- Primary analysis recorded in the Results log with X next to Y for each metric type.
+
+---
+
+## Phase 2. Agent and agent authentication
+
+Status: not started. Start only after the phase 1 gate. Start condition: the pipeline works and the API stores data correctly.
+
+Tasks:
+
+- [ ] 2.1 Agent project skeleton: `Program.cs` modes `run` and `enroll`, `AgentOptions`, systemd and Windows Service hosting.
+- [ ] 2.2 Linux collectors behind `IMetricCollector`: CPU, RAM, network from `/proc`, disk via `DriveInfo`. Pure parsers with fixture tests (first tick, counter reset, wraparound, zero elapsed time).
+- [ ] 2.3 Windows collectors through PDH and memory API, behind the same interface. Parser or wrapper tests that need no Windows API.
+- [ ] 2.4 `SeriesPipeline` per metric (filter, anchor, Gorilla), `FilterFactory`, `BatchAssembler`. Reuse what phase 1 created.
+- [ ] 2.5 Transport: `BatchSender`, backoff with jitter, response handling (2xx, 400, 401, 429, 5xx). Reuse the phase 1 feeder code where possible. Idle heartbeat per decision A12: if no batch was sent for `T_max`, seal an empty batch at the next flush tick, with a test that covers a collector failure.
+- [ ] 2.6 Outbox: in-memory ring first, then SQLite outbox (should-have). Ordered replay after network loss.
+- [ ] 2.7 Backend: agent authentication. `AgentToken` scheme and handler, token cache, `SecretHasher`, host ID claim check against the envelope, revocation. Remove `TODO(phase 2)` open ingest.
+- [ ] 2.8 Backend: enrollment. Host creation and one-time code, `POST /api/agent/enroll`, hashed storage, code consumption in one transaction. Host creation without a UI follows decision A9.
+- [ ] 2.9 Agent: `enroll` command and credential stores (file mode 0600, DPAPI). Token never logged.
+- [ ] 2.10 Agent: optional local trace recording (raw 1 Hz samples to CSV) so phase 3 can compute Y on real data.
+- [ ] 2.11 Tests: backend agent authentication (valid, missing, revoked, wrong host, cross-channel misuse), enrollment (valid, used, expired, concurrent redeem).
+- [ ] 2.12 End to end on Linux: enroll an agent, run for at least one hour, check stored data, `payload_bytes`, and counters. Repeat a short run on Windows.
+
+Exit criteria:
+
+- A real agent enrolls with a one-time code and sends batches with its token, and unauthenticated or wrong-host ingest is rejected.
+- Stored real data matches the agent's local trace within epsilon.
+- No raw token or code appears in logs.
+
+---
+
+## Phase 3. Secondary analysis on real agent data
+
+Status: not started. Start only after the phase 2 gate.
+
+Tasks:
+
+- [ ] 3.1 Define the experiment matrix: metrics, filters, epsilon values per metric, flush intervals, run duration, load profiles (idle, CPU load, network transfer, memory growth).
+- [ ] 3.2 Run the agent on Linux (primary) and Windows (secondary) with trace recording on, long enough for each profile. Save the recorded traces in `research/`.
+- [ ] 3.3 Offline replay: run every filter and epsilon over the recorded traces with the shared code to fill the configurations that were not run live.
+- [ ] 3.4 SQL and notebook analysis for X, Y_max, Y_norm, MAE, RMSE per metric type. State whether HTTP headers are included (they are not).
+- [ ] 3.5 Compare baseline levels 1 to 4 from `COURSEWORK_CONTEXT.md` B3 on the same traces (level 1 JSON only if its estimate is needed for the written work).
+- [ ] 3.6 Compare with the working hypothesis in B1 and explain deviations.
+- [ ] 3.7 Trade-off plots for the written work and the demo (epsilon versus X, per metric).
+- [ ] 3.8 Record final figures in the Results log and freeze the demo configuration.
+
+Exit criteria:
+
+- Final numbers exist for every metric type, each X reported with its Y.
+- The demo configuration (epsilon values, filter, flush interval) is fixed and recorded.
+
+---
+
+## Phase 4. Minimal frontend without user authentication
+
+Status: not started. Start only after the phase 3 gate.
+
+Tasks:
+
+- [ ] 4.1 `Monitoring.Web` scaffold: Vite, React, TypeScript strict, MUI theme, ESLint, Vitest, Testing Library, `react-router`, `@mui/x-charts`.
+- [ ] 4.2 API client layer (same origin, error types) and DTO types matching `Monitoring.Shared/Contracts`.
+- [ ] 4.3 Backend: read endpoints `GET /api/hosts`, `GET /api/hosts/{id}`, latest values, metric series with `time_bucket` and `maxPoints`. Open for now, marked `TODO(phase 5)`.
+- [ ] 4.4 Host list page with online and offline status and polling.
+- [ ] 4.5 Host detail page with current values and time-series charts, gaps shown as breaks, time range selector.
+- [ ] 4.6 Loading, error, and empty states. Component tests for each page.
+- [ ] 4.7 `Dockerfile` that builds the SPA into the backend `wwwroot`, and the `backend` service in `docker-compose.yml`. One command starts db and backend.
+- [ ] 4.8 Check with a running agent: status flips to offline when the agent stops, charts match stored data.
+
+Exit criteria:
+
+- Host list and charts work against real agent data through the compose stack.
+- Frontend tests and the production build pass.
+
+---
+
+## Phase 5. User authentication, roles, enrollment and users screens
+
+Status: not started. Start only after the phase 4 gate. Agent authentication is already done in phase 2.
+
+Tasks:
+
+- [ ] 5.1 Backend: `app_user` table and migration, `PasswordHasher`, cookie scheme, antiforgery, login rate limit, `security_stamp` validation.
+- [ ] 5.2 Backend: `AdminOnly` and `ViewerOrAdmin` policies applied to endpoint groups per the matrix in `ARCHITECTURE.md` section 3. Bootstrap Admin seeder.
+- [ ] 5.3 Backend: lock down every endpoint marked `TODO(phase 5)` (host creation, enrollment codes, read endpoints, revoke, archive).
+- [ ] 5.4 Backend: `/api/auth/login`, `/api/auth/logout`, `/api/auth/me`, and users endpoints with the last-Admin and self-disable protections.
+- [ ] 5.5 Frontend: auth context, login page, `RequireAuth`, `RequireAdmin`, 401 and 403 handling, `X-XSRF-TOKEN`.
+- [ ] 5.6 Frontend: enrollment screen (create host, show the one-time code once, copy the agent command), revoke and archive actions.
+- [ ] 5.7 Frontend: users screen (create user, set role, disable).
+- [ ] 5.8 Tests: role matrix (Viewer gets 403 on Admin routes), cross-channel misuse, missing antiforgery header, disabled user, expired session.
+- [ ] 5.9 End to end: fresh compose start, bootstrap login, create host, enroll an agent through the UI flow, view charts as Viewer.
+
+Exit criteria:
+
+- Every route in the authorization matrix behaves as specified.
+- No open endpoint remains from the temporary shortcuts list.
+
+---
+
+## Phase 6. Deployment and distribution (if time allows)
+
+Status: not started. Start only if phases 1 to 5 are done before the defense.
+
+Goal: anyone can run the central application from a registry image and install the agent with a one-line command, similar to Jenkins.
+
+Tasks:
+
+- [ ] 6.1 Set up the agent distribution channels from decision A10.
+- [ ] 6.2 Agent build: self-contained single-file publish for `linux-x64`, `linux-arm64`, `win-x64`, with a version number and SHA-256 checksums.
+- [ ] 6.3 Linux install script (`curl ... | sh`): download, verify checksum, create the service user, install the systemd unit, run `agent enroll`.
+- [ ] 6.4 Windows install path (PowerShell script, and winget or Scoop if feasible): install, register the Windows Service, enroll.
+- [ ] 6.5 Backend image published to a container registry (for example GHCR) with version tags, and a ready `docker-compose.yml` for end users.
+- [ ] 6.6 CI workflow: build and test on push, publish the image and release assets on a version tag.
+- [ ] 6.7 README quick start: run the server with one command, install an agent with one command, first login.
+- [ ] 6.8 Clean-machine check: install from published artifacts only.
+
+Exit criteria:
+
+- The server starts from the published image with one command and an agent installs and enrolls from the published artifacts.
+
+---
+
+## Decisions log
+
+| ID | Decision | Date |
+|---|---|---|
+| A1 | One database, two schemas (`app`, `telemetry`) | 2026-10-10 |
+| A2 | Global roles Admin and Viewer, no per-host access | 2026-10-10 |
+| A3 | Web UI uses cookie sessions, agents use a separate opaque agent token | 2026-10-10 |
+| A4 | Enrollment by one-time code exchanged for a long-lived secret | 2026-10-10 |
+| A5 | Reconstruction method follows the algorithm ID (linear for Swing, step-hold for Deadband) | 2026-10-10 |
+| A6 | Approved: `react-router`, `@mui/x-charts`, Vitest, Testing Library, EF Core, `PasswordHasher`, per-series envelope sections, users screen | 2026-10-10 |
+| A7 | Phase order: pipeline and storage with mock data, agent, real-data analysis, frontend, user auth, deployment | 2026-10-10 |
+| A8 | Mock feeder is a `mock-feed` command in `Monitoring.Agent` that reuses `SeriesPipeline`, `BatchAssembler`, and `BatchSender`. No new project | 2026-10-10 |
+| A9 | In phase 2 hosts and enrollment codes are created through a temporary open `POST /api/hosts` (development only), locked down in task 5.3 | 2026-10-10 |
+| A10 | Agent is distributed through GitHub Releases with install scripts for Linux and Windows. winget and Scoop only if time remains. The server is published as a container image | 2026-10-10 |
+| A11 | The baseline endpoint uses the same envelope as the optimized one with the raw-binary algorithm ID, so both are measured with identical framing. Level 2 by formula (16 bytes times N) stays available from `raw_point_count` | 2026-10-10 |
+| A12 | Heartbeat: an empty batch (header only, zero series, 37 bytes) is sent only when no batch was sent for `T_max`. In normal operation anchors already produce data batches, so it covers a live agent whose collectors produce nothing. Host status is Online if any batch arrived within `T_max` + 2 flush intervals | 2026-10-10 |
+
+## Temporary shortcuts
+
+Every item must be removed by the named phase.
+
+| Shortcut | Added in | Remove in |
+|---|---|---|
+| Unauthenticated ingest endpoints | 1.8, 1.9 | 2.7 |
+| Dev host seeding | 1.11 | 2.8 |
+| Open host creation (decision A9) | 2.8 | 5.3 |
+| Open read endpoints | 4.3 | 5.3 |
+
+## Results log
+
+Fill one row per analysis run. X is always reported next to Y.
+
+| Date | Phase | Trace | Metric | Filter | Epsilon | X streams only | X full body | Y_max | Y_norm | Notes |
+|---|---|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | | | |
+
+## Progress log
+
+One line per verified task: date, task ID, evidence (test names, command, or query).
+
+| Date | Task | Evidence |
+|---|---|---|
+| | | |

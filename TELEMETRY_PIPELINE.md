@@ -115,7 +115,7 @@ Series section, 11 bytes plus stream, repeated `series count` times:
 
 - Batch ID is `Guid.CreateVersion7()`: unique across reinstalls and sortable.
 - A batch is sealed every flush interval (10 to 30 s). An open Swing segment stays in the filter and its knot travels in a later batch. Delay is bounded by `T_max` plus one flush interval.
-- A batch with no knots is still sent as a heartbeat (Proposed).
+- Idle heartbeat (approved): if no batch was sent for `T_max`, the agent seals a batch with series count 0 (37 bytes) at the next flush tick. Anchors normally keep data batches flowing, so this only fires when collectors produce nothing. The backend accepts it and only updates `last_seen_at`. It has no `batch_series` rows, so X queries over `batch_series` exclude it, and `payload_bytes` of such batches is reported separately.
 - Fixed overhead for 5 series: 92 bytes of header and sections, plus up to 80 bytes of first knots. Against level 2 (800 B at 10 s, 2400 B at 30 s) that is up to 21.5 % and 7.2 %. The flush interval is therefore a research parameter.
 - Any change to magic, header fields, section layout, or encoding rules needs developer approval and a protocol version bump.
 
@@ -126,12 +126,11 @@ Series section, 11 bytes plus stream, repeated `series count` times:
 - Responses: 202 or 200 delete from outbox (200 also covers a duplicate). 400 dead-letter, never retried. 401 or 403 stop sending, keep the outbox, require re-enrollment. 429, 5xx, timeout: backoff 1 s to 60 s with jitter.
 - Byte accounting: B_wire is the HTTP body length stored as `payload_bytes`. HTTP headers and TLS framing are excluded.
 
-## 8. Proposed optimizations and protocol items
+## 8. Optimizations and protocol items
 
 | Item | Effect | Note |
 |---|---|---|
-| Round-in-range Swing knot values | Choose the value with the fewest significant mantissa bits inside the allowed interval. The error guarantee is unchanged. Gorilla XOR benefits directly | Could be a separate algorithm ID so both variants are compared on the same traces |
-| Heartbeat batches | Distinguishes a flat signal from a dead agent | Section 6 |
+| Round-in-range Swing knot values (approved for phase 3 only, GOAL.md decision A14) | Choose the value with the fewest significant mantissa bits inside the allowed interval. The error guarantee is unchanged. Gorilla XOR benefits directly | Could be a separate algorithm ID so both variants are compared on the same traces |
 | Cross-batch Gorilla state | Saves the first-knot bytes per stream | Rejected for now: one lost batch would make later batches undecodable |
 
 ## 9. Tests per stage

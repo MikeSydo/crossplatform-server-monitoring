@@ -97,8 +97,8 @@ One host has at most one active credential (partial unique index).
 
 ### 4.4 Viewing hosts and charts
 
-- Host list polls `GET /api/hosts` every 15 s while the tab is visible. Status is derived on read: `Online` if a batch arrived within 3 flush intervals, `Offline` otherwise. `Pending`, `Revoked`, and `Archived` come from `host.status`.
-- The agent sends a batch every interval even with no knots. The empty batch is the heartbeat (Proposed, see section 9).
+- Host list polls `GET /api/hosts` every 15 s while the tab is visible. Status is derived on read: `Online` if any batch (data or idle heartbeat) arrived within `T_max` plus 2 flush intervals (120 s at a 30 s flush), `Offline` otherwise. `Pending`, `Revoked`, and `Archived` come from `host.status`.
+- Anchors guarantee a knot per series at least every `T_max`, so data batches arrive regularly even for flat signals. If no batch was sent for `T_max` (for example when collectors produce nothing), the agent sends an empty idle heartbeat batch. The backend accepts a batch with zero series and only updates `last_seen_at`.
 - Chart queries use `time_bucket` with width `(to - from) / maxPoints`, so the UI never receives more points than it can draw. A gap longer than `T_max` plus one flush interval is returned as a break.
 - Polling only. No WebSockets.
 
@@ -257,14 +257,11 @@ Approved by the developer (part of the decided design):
 | `PasswordHasher<T>` from `Microsoft.Extensions.Identity.Core` | Backend |
 | Endpoint paths in section 3 | Public API contract |
 | Per-series envelope sections | `TELEMETRY_PIPELINE.md` section 6 |
+| Idle heartbeat batch (decision A12 in `GOAL.md`) | `TELEMETRY_PIPELINE.md` section 6 |
+| `Microsoft.AspNetCore.Mvc.Testing` for backend endpoint tests | `Monitoring.Tests.Unit` |
 | Folder layout in section 10 | All projects |
 
-Still Proposed:
-
-| Item | Why it needs approval |
-|---|---|
-| Heartbeat batches (empty batch every flush interval) | Protocol behavior. Until approved, online status relies on batches that contain data |
-| Test-host package for backend endpoint tests (`Microsoft.AspNetCore.Mvc.Testing`) | New test dependency |
+Nothing is pending approval at the moment.
 
 ## 10. Source layout
 

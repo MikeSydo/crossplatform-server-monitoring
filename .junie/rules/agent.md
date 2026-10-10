@@ -17,5 +17,6 @@ Read `TELEMETRY_PIPELINE.md` before changing pipeline code.
 - Anchor points must be produced when no knot was emitted for T_max = 60 s. An anchor is a flush of the filter (ILossyFilter.TryFlush), never a raw sample injected beside the filter, so the epsilon guarantee holds.
 - A gap of more than 2 s between samples makes the filter flush and reset. Never bridge a gap.
 - Send one batch at a time, oldest first. Handle responses as specified: 2xx delete, 400 dead-letter, 401 stop and wait for re-enrollment, 429/5xx/timeout retry with backoff and jitter.
+- Idle heartbeat: when no batch was sent for T_max, seal an empty batch (series count 0) at the next flush tick. Do not send empty batches otherwise.
 - Each batch stream is self-contained. Do not carry Gorilla state across batches.
 - Do not change the wire format or protocol envelope without explicit developer approval and a version bump. Items marked Proposed in TELEMETRY_PIPELINE.md are not approved.

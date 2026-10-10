@@ -4,11 +4,12 @@ Guidelines for AI developer tools working on this repository.
 
 ## 1. Source of Truth
 
-- Read `./COURSEWORK_CONTEXT.md` before implementing anything. It defines the algorithms, math definitions, binary protocol, and domain terminology.
+- Read `./GOAL.md` to find the current phase and task, then `./COURSEWORK_CONTEXT.md` before implementing anything. It defines the algorithms, math definitions, binary protocol, and domain terminology.
 - Detail documents extend it. Read the one that matches the task:
 
 | Task area | Read |
 |---|---|
+| What is done and what is next (phases, tasks, decisions, results) | `./GOAL.md` |
 | Components, authentication, endpoints and roles, data model, deployment | `./ARCHITECTURE.md` |
 | Agent pipeline, filters, Gorilla codec, batch envelope | `./TELEMETRY_PIPELINE.md` |
 

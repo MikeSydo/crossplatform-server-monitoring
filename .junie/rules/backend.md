@@ -14,6 +14,7 @@ Read `ARCHITECTURE.md` (authentication, authorization matrix, data model) before
 - State-changing cookie endpoints require the antiforgery header (X-XSRF-TOKEN). Cookies are HttpOnly, Secure, SameSite=Strict.
 - Enrollment codes, agent secrets, and passwords are stored only as hashes. Compare hashes in fixed time. Return plain codes and tokens only once in the enrollment response. Never log them or put them in URLs.
 - Ingest endpoint must: authenticate the agent, check that the envelope host ID equals the host_id claim, validate the batch, decode the Gorilla streams, reconstruct the signal with the method selected by algorithm ID (linear for Swing, step-hold for Deadband) using the implementation in Monitoring.Shared, and store the result.
+- Accept batches with zero series (idle heartbeat). They update host.last_seen_at and write no samples. Host status is Online if any batch arrived within T_max + 2 flush intervals.
 - Enforce idempotency by batch ID: insert the ingest_batch row first with ON CONFLICT DO NOTHING in the same transaction as the samples. A duplicate returns success and writes nothing else.
 - Store per-batch metadata required for research evaluation (payload size, algorithm ID, and per series epsilon, raw count, knot count, anchor count, stream length).
 - Do not add query endpoints or aggregations that compute X/Y reduction metrics. Research calculations remain outside the application.
