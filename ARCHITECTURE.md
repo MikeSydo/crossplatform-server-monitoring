@@ -1,0 +1,257 @@
+# ARCHITECTURE.md
+
+Application architecture detail. It extends `COURSEWORK_CONTEXT.md` (parts A3 to A6) and `AGENTS.md` and does not repeat them. Agent pipeline internals are in `TELEMETRY_PIPELINE.md`.
+
+Status markers: unmarked statements are decided. "Proposed" items need developer approval before implementation.
+
+Visual versions of these diagrams exist as published artifacts: "Server Monitoring Architecture", "Monitoring Database Design", "Source-Side Telemetry Pipeline".
+
+## 1. Components
+
+```text
+Monitored host (xN)                 Central server (docker compose up)                 Operator
++---------------------+            +-------------------------------------+          +-------------+
+| Agent               |  A1 enroll | Backend (ASP.NET Core Minimal API)  |    U1    | Browser     |
+|  collectors         |----------->|  agent routes   AgentToken scheme   |<---------|  React SPA  |
+|  pipeline (S0-S3)   |  A2 batch  |  user routes    Cookie scheme       | same     |  (MUI)      |
+|  outbox (SQLite)    |----------->|  ingest / query / enrollment / users| origin   +-------------+
+|  sender             |            |  static SPA files (wwwroot)         |
++---------------------+            +------------------+------------------+
+                                                      | Npgsql (internal network)
+                                   +------------------v------------------+
+                                   | PostgreSQL + TimescaleDB            |
+                                   |  schema app | schema telemetry      |
+                                   +-------------------------------------+
+```
+
+- One backend process serves the SPA bundle and the JSON API from one origin. There is no CORS configuration.
+- Agents only make outbound HTTPS calls. The database port is not published.
+- Solution projects and dependency direction are defined in `AGENTS.md` section 4. `Monitoring.Web` is built by the Docker image build and copied into the backend `wwwroot`.
+
+## 2. Authentication
+
+Two channels, two authentication schemes. Endpoint groups name their scheme explicitly. No endpoint accepts both.
+
+| Aspect | User channel (Web UI) | Agent channel |
+|---|---|---|
+| Scheme | Cookie | `AgentToken` (custom handler) |
+| First credential | Username and password (`PasswordHasher<T>`, PBKDF2) | One-time enrollment code: 128-bit random, SHA-256 stored, expires after 30 minutes |
+| Working credential | Encrypted auth ticket in an `HttpOnly; Secure; SameSite=Strict` cookie, 8 h sliding | Opaque token `mst_<credentialId>.<secret>`, 256-bit secret, SHA-256 stored |
+| Sent as | Cookie, plus `X-XSRF-TOKEN` on POST, PATCH, DELETE | `Authorization: Bearer mst_...` |
+| Claims | `sub`, `role`, `stamp` | `host_id`, `credential_id` |
+| Revocation | Logout. Disabling a user or resetting a password rotates `security_stamp`, cookie re-validated every 5 min | Admin sets `revoked_at`, token cache entry evicted, next batch returns 401 |
+| Abuse limits | Login rate limit per IP and per username | Enroll rate limit per IP, batch body limit 1 MiB |
+
+Decisions:
+- The agent token is opaque, not a JWT. The backend is one process next to its database, so validation is an indexed hash lookup (cached 60 s) and revocation is immediate. If stateless validation is ever needed, add an exchange endpoint for a short-lived JWT without changing the agent otherwise.
+- Hash comparison runs in fixed time. Tokens, codes, and passwords never appear in logs, exceptions, or URLs.
+- The first Admin is created at startup from `BOOTSTRAP_ADMIN_USERNAME` and `BOOTSTRAP_ADMIN_PASSWORD`, only when `app.app_user` is empty. The last active Admin cannot be disabled or demoted. An Admin cannot disable themselves.
+- Failed logins return one message for unknown user, disabled user, and wrong password.
+- The SPA learns the current role from `GET /api/auth/me`. Role-aware UI only hides controls. The server enforces every policy.
+
+## 3. Authorization matrix
+
+Policies are attached to endpoint groups, so a new endpoint inherits its group rule. Paths are the planned contract. Changing them needs approval.
+
+| Endpoint | Purpose | Anonymous | Agent | Viewer | Admin |
+|---|---|---|---|---|---|
+| `POST /api/auth/login` | Start session | yes | | | |
+| `POST /api/auth/logout`, `GET /api/auth/me` | End session, current user | | | yes | yes |
+| `GET /api/hosts`, `GET /api/hosts/{id}` | Host list and status | | | yes | yes |
+| `GET /api/hosts/{id}/metrics/latest`, `GET /api/hosts/{id}/metrics/{kind}` | Current values, chart series | | | yes | yes |
+| `POST /api/hosts` | Create host, return first enrollment code | | | | yes |
+| `POST /api/hosts/{id}/enrollment-codes` | Issue a new code | | | | yes |
+| `POST /api/hosts/{id}/revoke`, `POST /api/hosts/{id}/archive` | Revoke token, archive host | | | | yes |
+| `GET/POST /api/users`, `PATCH /api/users/{id}` | Manage users (Proposed, see section 9) | | | | yes |
+| `POST /api/agent/enroll` | Redeem code for token | with valid code | | | |
+| `POST /api/agent/batches` | Send telemetry | | own host only | | |
+| `GET /healthz` | Container health | yes | | | |
+
+## 4. Flows
+
+### 4.1 User sign-in and a role-checked request
+
+1. SPA calls `GET /api/auth/me`. It receives 401 and shows the login screen.
+2. SPA posts credentials to `POST /api/auth/login`. The backend verifies the hash, checks `is_disabled`, and sets the session cookie and an antiforgery cookie.
+3. SPA calls `GET /api/auth/me` and receives id, username, and role.
+4. A state-changing call carries the cookie and `X-XSRF-TOKEN`. The backend checks the ticket, the antiforgery token, and the policy. Viewer on an Admin route gets 403.
+
+### 4.2 Agent enrollment
+
+1. Admin creates a host in the UI. The backend inserts `host` (status `Pending`) and `enrollment_code` (hash, expiry now + 30 min) and returns the plain code once.
+2. UI shows the command `agent enroll --server <URL> --code <CODE>`. The Admin runs it on the target host.
+3. Agent posts the code to `POST /api/agent/enroll` with hostname, OS, and agent version.
+4. Backend locks the code row (`FOR UPDATE`). If it exists, is unused, and is not expired, the backend marks it used, creates `agent_credential` with the secret hash, sets the host `Active`, and returns host ID and token. Otherwise it returns 400 `enrollment_code_invalid`.
+5. Agent stores the token (file mode 0600 on Linux, DPAPI machine scope on Windows) and starts sampling.
+
+One host has at most one active credential (partial unique index).
+
+### 4.3 Batch ingest
+
+1. Agent seals a batch every flush interval, writes it to the outbox, and posts it with the bearer token.
+2. Backend resolves the credential (cache, then database), compares the hash, checks `revoked_at`, and checks that the envelope host ID equals the `host_id` claim.
+3. Backend validates magic, version, algorithm, and size.
+4. In one transaction: insert `ingest_batch` with `ON CONFLICT (host_id, batch_uid) DO NOTHING`. Zero rows means a duplicate: commit, return 200, write nothing else.
+5. For a new batch: decode each series stream, join the first knot to the stored last knot of the series, reconstruct the 1 Hz grid, bulk-insert samples, insert `batch_series` counters, update the last knot and `host.last_seen_at`, commit, return 202.
+6. Agent deletes the batch from the outbox on 2xx. 400 goes to dead-letter. 401 stops sending until re-enrollment. 429, 5xx, and timeouts retry with exponential backoff and jitter. One batch is in flight at a time, oldest first.
+
+### 4.4 Viewing hosts and charts
+
+- Host list polls `GET /api/hosts` every 15 s while the tab is visible. Status is derived on read: `Online` if a batch arrived within 3 flush intervals, `Offline` otherwise. `Pending`, `Revoked`, and `Archived` come from `host.status`.
+- The agent sends a batch every interval even with no knots. The empty batch is the heartbeat (Proposed, see section 9).
+- Chart queries use `time_bucket` with width `(to - from) / maxPoints`, so the UI never receives more points than it can draw. A gap longer than `T_max` plus one flush interval is returned as a break.
+- Polling only. No WebSockets.
+
+### 4.5 Revocation and re-enrollment
+
+Admin revokes: the backend sets `revoked_at`, sets host status `Revoked`, and evicts the cache entry. The next agent request returns 401 and the agent stops, keeping its outbox. The Admin issues a new code for the same host ID and flow 4.2 repeats, so history stays attached and queued batches are still accepted. Hosts are archived, never deleted.
+
+## 5. Data model
+
+Decision: one database, two schemas. Rationale: the ingest write (batch row, samples, series last knot, host `last_seen_at`) must be one transaction for idempotency, and foreign keys from telemetry to hosts must be real. A second database would lose both. A single schema gives no boundary. Two schemas keep a visible boundary, per-schema grants, and a cheap path to split later (drop two foreign keys, move one schema). A separate time-series engine is out of scope because the stack is fixed and research queries join batch counters with host metadata in SQL.
+
+```mermaid
+erDiagram
+  app_user ||--o{ host : "created_by"
+  app_user |o--o{ agent_credential : "revoked_by"
+  app_user ||--o{ enrollment_code : "created_by"
+  host ||--o{ enrollment_code : "host_id"
+  host ||--o{ agent_credential : "host_id"
+  host ||--o{ metric_series : "host_id"
+  host ||--o{ ingest_batch : "host_id"
+  metric_kind ||--o{ metric_series : "metric_kind_id"
+  codec_algorithm ||--o{ ingest_batch : "algorithm_id"
+  metric_series ||--o{ metric_sample : "series_id"
+  metric_series ||--o{ batch_series : "series_id"
+  ingest_batch ||--o{ batch_series : "batch_id"
+  app_user {
+    uuid id PK
+    citext username UK
+    text password_hash
+    text role
+    boolean is_disabled
+    uuid security_stamp
+    timestamptz created_at
+    timestamptz last_login_at "nullable"
+  }
+  host {
+    uuid id PK
+    text display_name
+    text hostname "nullable"
+    text os_family "nullable"
+    text os_version "nullable"
+    text agent_version "nullable"
+    text status
+    uuid created_by FK
+    timestamptz created_at
+    timestamptz enrolled_at "nullable"
+    timestamptz last_seen_at "nullable"
+  }
+  enrollment_code {
+    uuid id PK
+    uuid host_id FK
+    bytea code_hash UK
+    timestamptz expires_at
+    timestamptz used_at "nullable"
+    uuid created_by FK
+    timestamptz created_at
+  }
+  agent_credential {
+    uuid id PK
+    uuid host_id FK
+    bytea secret_hash
+    timestamptz created_at
+    timestamptz last_used_at "nullable"
+    timestamptz revoked_at "nullable"
+    uuid revoked_by FK "nullable"
+  }
+  metric_series {
+    int id PK
+    uuid host_id FK
+    smallint metric_kind_id FK
+    text instance
+    timestamptz last_knot_ts "nullable"
+    float8 last_knot_value "nullable"
+    timestamptz created_at
+  }
+  metric_kind {
+    smallint id PK
+    text code UK
+    text unit
+    text description "nullable"
+  }
+  ingest_batch {
+    bigint id PK
+    uuid host_id FK
+    uuid batch_uid UK
+    smallint protocol_version
+    smallint algorithm_id FK
+    int payload_bytes
+    timestamptz first_ts "nullable"
+    timestamptz last_ts "nullable"
+    timestamptz received_at
+  }
+  codec_algorithm {
+    smallint id PK
+    text code UK
+    text reconstruction
+  }
+  metric_sample {
+    int series_id PK, FK
+    timestamptz ts PK
+    float8 value
+    smallint kind
+  }
+  batch_series {
+    int series_id PK, FK
+    bigint batch_id PK, FK
+    float8 epsilon
+    int raw_point_count
+    int knot_count
+    int anchor_count
+    int encoded_bytes
+  }
+```
+
+Design points:
+- `metric_sample` is narrow: `(series_id, ts, value, kind)`, primary key `(series_id, ts)`, hypertable with 1-day chunks, compression segmented by `series_id`. `kind` is 0 interpolated, 1 knot, 2 anchor, so transmitted points stay identifiable.
+- The backend stores the reconstructed 1 Hz series. Each series keeps `last_knot_ts` and `last_knot_value` to join knots across batches.
+- Epsilon and counters live in `batch_series` (batch by series) because epsilon has the unit of its metric. `raw_point_count` is N for baseline level 2. `encoded_bytes` is the Gorilla stream length.
+- `ingest_batch.payload_bytes` is the HTTP body length (B_wire).
+- `UNIQUE (host_id, batch_uid)` is the idempotency key. `metric_series` is unique on `(host_id, metric_kind_id, instance)`.
+- Users are a small `app_user` table with a checked `role` column and `security_stamp`. Full ASP.NET Core Identity tables are not used.
+- Foreign keys use RESTRICT. Hosts are archived, not deleted, so experiment data survives.
+- `metric_kind` and `codec_algorithm` are lookup tables seeded by migrations. `codec_algorithm.id` equals the envelope algorithm ID.
+- Column lists in the diagram are the planned shape. The migrations are the source of truth once they exist.
+
+## 6. Configuration and secrets
+
+- Backend settings come from environment variables. Compose provides `ConnectionStrings__Default`, `BOOTSTRAP_ADMIN_USERNAME`, `BOOTSTRAP_ADMIN_PASSWORD`.
+- ASP.NET Core Data Protection keys are persisted to a volume so restarts keep sessions.
+- Agent settings: server URL, flush interval (10 to 30 s), epsilon per metric, filter choice. Token and outbox live in the agent state directory, never in `appsettings*.json`.
+- TLS is required beyond a local demo, because the bearer token and the session cookie are credentials.
+
+## 7. Deployment
+
+| Unit | Form | State |
+|---|---|---|
+| `db` | TimescaleDB on PostgreSQL, pinned image tag, port not published, `pg_isready` health check | volume `pgdata` |
+| `backend` | Multi-stage image: Node builds `Monitoring.Web`, .NET SDK publishes `Monitoring.Backend`, ASP.NET runtime serves both. Applies migrations at startup and creates the bootstrap Admin | volume for Data Protection keys |
+| `demo-agent` | Optional Linux agent container, compose profile `demo` | volume for token and outbox |
+| Agent on Linux | Self-contained publish, systemd unit, dedicated non-root user | `/var/lib/monitoring-agent` |
+| Agent on Windows | Self-contained publish, Windows Service | `%ProgramData%\MonitoringAgent`, token protected with DPAPI |
+
+## 8. Non-goals
+
+Per `AGENTS.md`: no microservices, no message broker, no gateway, no analytics screens, no research calculations in the application.
+
+## 9. Proposed, pending approval
+
+| Item | Why it needs approval |
+|---|---|
+| Frontend dependencies `react-router` and `@mui/x-charts` | New runtime dependencies (`AGENTS.md` 3.3) |
+| Admin users screen and `/api/users` endpoints | Not in the required screen list, but roles cannot be granted without it. Alternative is seed-only users |
+| EF Core with Npgsql plus raw Npgsql binary `COPY` for samples | New backend dependencies |
+| `PasswordHasher<T>` from `Microsoft.Extensions.Identity.Core` | New backend dependency |
+| Heartbeat batches (empty batch every flush interval) | Protocol behavior |
+| Endpoint paths in section 3 | Public API contract |

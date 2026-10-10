@@ -2,6 +2,10 @@
 
 Reference document for the coursework project. It is the single source of truth for scope, application architecture, research model, binary protocol, and experiment design. Application description and research description are kept in separate parts on purpose.
 
+Detail documents (they extend this file and must not contradict it):
+- `ARCHITECTURE.md`: components, authentication, flows, authorization, data model, deployment.
+- `TELEMETRY_PIPELINE.md`: agent pipeline stages, filter and codec rules, batch envelope layout.
+
 ---
 
 # Part A. Application
@@ -35,12 +39,20 @@ Monitored host
 | Agent | Collect metrics at 1 Hz, apply lossy filter, inject anchor points, encode, batch, send |
 | Backend | Ingest (validate, decode, reconstruct, store), query API, user auth, agent enrollment and tokens |
 | Frontend | Login, host list with status, host detail with metric charts, agent enrollment |
-| Data | Hosts, users, agent tokens, metric series (TimescaleDB hypertable), byte counters per batch |
+| Data | One database, two schemas: `app` (users, hosts, enrollment codes, agent credentials) and `telemetry` (metric series, samples as a TimescaleDB hypertable, per-batch counters) |
 
 Notes:
 - The frontend talks only to the backend API.
 - The backend stores enough per-batch information (payload size, point counts, algorithm ID, epsilon) to support the research evaluation in Part B.
 - Deployment must be simple: the whole application starts with a single command (for example Docker Compose).
+
+### A3.1 Access model
+
+- Two global user roles: `Admin` (manages users, hosts, enrollment, token revocation) and `Viewer` (read-only). There is no per-host access control.
+- Web UI authentication: cookie session (ASP.NET Core cookie authentication, same origin as the API, antiforgery header on state-changing requests).
+- Agent authentication: a separate per-host agent token sent as a bearer credential. It is valid only for the agent routes. A user session is never valid on agent routes and the reverse.
+- Agent enrollment: an Admin creates a host and receives a one-time enrollment code with a short lifetime. The agent exchanges the code for a long-lived agent token. The database stores only hashes of codes and tokens.
+- Full flows and the endpoint-to-role matrix are in `ARCHITECTURE.md`.
 
 ## A4. Technology Stack
 
@@ -56,12 +68,15 @@ Notes:
 
 1. Sampling (1 Hz): `IMetricCollector` adapts OS calls into a stream of `MetricPoint` (`long Timestamp`, `double Value`).
 2. Stage 1, lossy filter: Swing Filter (piecewise linear approximation, O(1) time and space) or Deadband. Guarantees maximum absolute error not greater than epsilon.
-3. Anchor injection: force a point if nothing was sent for `T_max = 60 s`.
+3. Anchor injection: force a knot if nothing was sent for `T_max = 60 s`. The anchor is produced by the filter (a flush of the open segment), so the error bound still holds.
 4. Stage 2, lossless encoder: Gorilla.
    - Timestamps: delta-of-delta with prefix headers `0`, `10`, `110`, `1110`, `1111`.
    - Values: XOR encoding with leading/trailing zero counts.
-5. Transport: bitstream packed into a batch envelope (magic bytes `MS`, host ID, batch ID, protocol version, algorithm ID).
-6. Ingest: backend unpacks the batch, decodes the stream, reconstructs the signal by linear interpolation, and stores it.
+   - One self-contained stream per metric series per batch.
+5. Transport: bitstreams packed into a batch envelope (magic bytes `MS`, host ID, batch ID, protocol version, algorithm ID, per-series sections).
+6. Ingest: backend unpacks the batch, decodes the streams, reconstructs the signal, and stores it. The reconstruction method is selected by algorithm ID: linear interpolation between Swing knots, step-hold after Deadband knots. The same implementation is used by the backend and by the error-bound tests.
+
+Stage-by-stage rules, byte layout, and open protocol items are in `TELEMETRY_PIPELINE.md`.
 
 ## A6. MoSCoW Scope
 
@@ -72,12 +87,13 @@ Must-have:
 - Streaming Gorilla encoder/decoder on `Span<byte>`.
 - HTTP POST batch transport with binary header.
 - Backend: ingest, decoding, reconstruction, query API.
-- Authentication for users and agents, agent enrollment.
+- Authentication for users and agents, agent enrollment, global roles `Admin` and `Viewer` enforced on the server.
 - Web UI: login, host list and status, host detail with metric charts.
 - xUnit tests: codec round trip, error bound compliance.
 
 Should-have:
 - Local SQLite buffer on the agent for batch retention during network loss.
+- Minimal Admin-only users screen (create user, set role, disable). Pending developer approval.
 
 Could-have:
 - PMC filter as an extra benchmark.
@@ -119,6 +135,8 @@ MAE = (1/N) * sum |v(t_i) - v_hat(t_i)|
 RMSE = sqrt((1/N) * sum (v(t_i) - v_hat(t_i))^2)
 ```
 
+Byte accounting: `B_wire` is the length of the HTTP request body (stored as `payload_bytes`), envelope included. HTTP headers and TLS framing are excluded. X is reported in two forms: streams only (codec efficiency) and full body (what the network carries).
+
 ## B3. Baseline Levels
 
 | Level | Format | Encoding | Approx. point size | Purpose |
@@ -146,3 +164,5 @@ Analysis is done outside the application:
 - Parquet files may be used for recorded experimental traces.
 
 The application code does not contain analytics features.
+
+Data available for these queries: `telemetry.batch_series` holds per batch and series the epsilon, raw point count (N for level 2), knot count, anchor count and stream length; `telemetry.ingest_batch` holds `payload_bytes` and the algorithm ID. The original 1 Hz signal is never transmitted, so Y_max, MAE, and RMSE are computed from recorded traces by running the same filter over the same trace, not from the database alone.

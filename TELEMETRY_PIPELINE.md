@@ -1,0 +1,147 @@
+# TELEMETRY_PIPELINE.md
+
+Agent-side pipeline detail. It extends `COURSEWORK_CONTEXT.md` (A5 and part B) and `AGENTS.md` and does not repeat them. System-level flows are in `ARCHITECTURE.md`.
+
+Status markers: unmarked statements are decided. "Proposed" items need developer approval before implementation. The envelope layout in section 6 is a draft until the first implementation fixes protocol version 1.
+
+## 1. Stages
+
+```text
+S0 sample -> S1 lossy filter -> S2 anchor policy -> S3 Gorilla -> S4 envelope -> S5 outbox -> S6 send
+(per series: S1, S2, S3)                                                         (per agent: S4 to S6)
+```
+
+One tick yields one sample per series. Each series (`cpu.usage`, `mem.used`, `disk.used`, `net.rx`, `net.tx`) has its own filter, anchor policy, epsilon, and encoder with constant-size state. Streams meet only when a batch is sealed.
+
+| Stage | Input to output | State | Owner |
+|---|---|---|---|
+| S0 Sampling | OS counters to `MetricPoint` | previous counters for rates | `IMetricCollector` in Agent |
+| S1 Lossy filter | sample to 0 or 1 final knot | Swing: start point and two slopes. Deadband: last emitted value | `ILossyFilter` in Shared |
+| S2 Anchor policy | last knot time and now to a flush decision | none | Shared |
+| S3 Gorilla | knot to bits in a per-series buffer | previous timestamp, delta, value bits, leading and trailing zeros, bit position | Shared |
+| S4 Envelope | streams and counters to one body | none | Shared |
+| S5 Outbox | sealed body to a durable FIFO | SQLite rows (should-have) or in-memory ring | Agent |
+| S6 Transport | oldest body to HTTP POST | backoff state | Agent |
+
+## 2. S0 Sampling
+
+- `PeriodicTimer` at 1 s. Timestamp is whole Unix seconds of the tick, so regular samples have delta-of-delta 0.
+- Linux: CPU % from deltas of the aggregate `cpu` line in `/proc/stat`. RAM used % is `(MemTotal - MemAvailable) / MemTotal` from `/proc/meminfo`. Network bytes per second from `/proc/net/dev` byte-counter deltas (excluding `lo`) divided by measured elapsed time. Disk used % via `DriveInfo`.
+- Windows: PDH `\Processor(_Total)\% Processor Time`, `\Network Interface(*)\Bytes Received/sec` and `Bytes Sent/sec`. Memory through `GlobalMemoryStatusEx`.
+- Delta-based metrics produce nothing on the first tick. A counter that goes backwards skips one sample. A missed tick is a gap that S1 must see.
+- Hot path reads into a reused pooled buffer and parses spans. No strings, no LINQ.
+
+## 3. S1 Lossy filter and reconstruction
+
+Contract: for every raw sample, `|v(t) - v_hat(t)| <= epsilon`, where `v_hat` is the backend reconstruction for that filter.
+
+| Filter | Knot values | Backend reconstruction | State |
+|---|---|---|---|
+| Swing | On the fitted line, not raw samples | Linear interpolation between knots | about 48 bytes |
+| Deadband | Raw samples that differ from the last emitted value by more than epsilon | Step-hold: value stays until the next knot | about 16 bytes |
+| Pass-through | Every sample | Linear (exact) | none. This is baseline level 3 (Gorilla, Y = 0) |
+
+Rules:
+- The reconstruction method is selected by algorithm ID. Linear interpolation is wrong for Deadband: with epsilon 1 and samples 10, 10, 10, 10, 20 the knots are (0, 10) and (4, 20), and interpolation yields 17.5 at t = 3 where the true value is 10.
+- One reconstruction implementation lives in `Monitoring.Shared`. The backend and the error-bound tests both call it.
+- Swing closes a segment when a sample leaves the slope interval. The closing knot sits at the previous sample time with any value inside the interval, and it starts the next segment.
+- If two consecutive samples are more than 2 s apart, the filter flushes, resets, and starts a new segment. The backend does not interpolate across that gap.
+- Interface sketch: `bool TryAdd(in MetricPoint sample, out MetricPoint knot)`, `bool TryFlush(out MetricPoint knot)`, `void Reset()`, plus `Epsilon` and `Algorithm`.
+
+## 4. S2 Anchor policy
+
+- A knot must leave the agent at least every `T_max = 60 s`. Without it a flat signal is indistinguishable from a dead agent and the last segment cannot be drawn.
+- The anchor is a filter flush, not a raw sample. When `now - lastKnotTime >= T_max`, the policy calls `filter.TryFlush`.
+  - Swing: close the open segment at the latest sample with a value inside the current slope interval, then start the next segment from that knot. Injecting the raw sample could break epsilon for earlier points of the segment.
+  - Deadband: repeat the last emitted value at the current time. Exact under step-hold, costs 1 value bit in Gorilla.
+- Cost is at most one extra knot per series per 60 s. Anchors are counted in `anchor_count`.
+- Consequence: knot spacing is 1 to 60 s, so timestamp delta-of-delta is always within [-59, 59] during uninterrupted sampling.
+
+## 5. S3 Gorilla encoding
+
+Following Pelkonen et al. (VLDB 2015). Timestamps and values are coded separately. Scope differs from the paper: one self-contained stream per series per batch, so a lost or rejected batch never corrupts the next one. The first knot is written in full.
+
+Timestamps (delta-of-delta D; the first delta is coded against 0):
+
+| D | Prefix | Payload bits | Total bits |
+|---|---|---|---|
+| first knot | none | 64 | 64 |
+| 0 | `0` | 0 | 1 |
+| [-63, 64] | `10` | 7 | 9 |
+| [-255, 256] | `110` | 9 | 12 |
+| [-2047, 2048] | `1110` | 12 | 16 |
+| other | `1111` | 32 | 36 |
+
+Values (XOR with the previous value bits):
+
+| Case | Control | Bits |
+|---|---|---|
+| first knot | raw 64-bit double | 64 |
+| XOR = 0 | `0` | 1 |
+| meaningful bits fit the previous window | `10` + bits | 2 + window |
+| new window | `11` + 5-bit leading zeros + 6-bit length + bits | 13 + meaningful |
+
+- Leading zeros are capped at 31. A meaningful length of 64 is stored as 0.
+- Bit tools: `BitOperations.LeadingZeroCount`, `TrailingZeroCount`, `BitConverter.DoubleToUInt64Bits`.
+- Encoder state is a plain struct held between appends. `BitWriter` is a `ref struct` created over the rented buffer for each append, because a `ref struct` cannot be a field.
+- Worst case per knot is 36 + 77 = 113 bits. With one knot per second and a 30 s flush a stream needs at most about 426 bytes, so a 1 KiB buffer from `ArrayPool<byte>.Shared` never grows.
+- Decoding requires the knot count from the section header and rejects truncated input.
+
+## 6. S4 Batch envelope (draft v1)
+
+Little-endian, written with `BinaryPrimitives` on spans. Fields named in `COURSEWORK_CONTEXT.md` are decided. Fields marked Proposed are not approved.
+
+Header, 37 bytes:
+
+| Field | Size | Status |
+|---|---|---|
+| magic `"MS"` | 2 | decided |
+| protocol version | 1 | decided |
+| algorithm ID | 1 | decided |
+| host ID (UUID) | 16 | decided |
+| batch ID (UUID v7) | 16 | decided |
+| series count | 1 | Proposed |
+
+Series section, 11 bytes plus stream, repeated `series count` times (all Proposed):
+
+| Field | Size |
+|---|---|
+| metric kind | 1 |
+| epsilon (float32) | 4 |
+| raw sample count (N) | 2 |
+| knot count | 2 |
+| stream length in bytes | 2 |
+| Gorilla stream, padded to a byte | stream length |
+
+- Batch ID is `Guid.CreateVersion7()`: unique across reinstalls and sortable.
+- A batch is sealed every flush interval (10 to 30 s). An open Swing segment stays in the filter and its knot travels in a later batch. Delay is bounded by `T_max` plus one flush interval.
+- A batch with no knots is still sent as a heartbeat (Proposed).
+- Fixed overhead for 5 series: 92 bytes of header and sections, plus up to 80 bytes of first knots. Against level 2 (800 B at 10 s, 2400 B at 30 s) that is up to 21.5 % and 7.2 %. The flush interval is therefore a research parameter.
+- Any change to magic, header fields, section layout, or encoding rules needs developer approval and a protocol version bump.
+
+## 7. S5 Outbox and S6 Transport
+
+- Outbox (should-have): SQLite table `(batch_uid, created_at, body, attempts)`, bounded by age or size, oldest dropped first with a logged counter. Without it, an in-memory ring of the last few batches. Batches leave in creation order.
+- Request: `POST /api/agent/batches`, `application/octet-stream`, `Authorization: Bearer <agent token>`, 10 s timeout, one request in flight.
+- Responses: 202 or 200 delete from outbox (200 also covers a duplicate). 400 dead-letter, never retried. 401 or 403 stop sending, keep the outbox, require re-enrollment. 429, 5xx, timeout: backoff 1 s to 60 s with jitter.
+- Byte accounting: B_wire is the HTTP body length stored as `payload_bytes`. HTTP headers and TLS framing are excluded.
+
+## 8. Proposed optimizations and protocol items
+
+| Item | Effect | Note |
+|---|---|---|
+| Round-in-range Swing knot values | Choose the value with the fewest significant mantissa bits inside the allowed interval. The error guarantee is unchanged. Gorilla XOR benefits directly | Could be a separate algorithm ID so both variants are compared on the same traces |
+| Per-series envelope sections | Carry epsilon and counters needed for the X calculation | Section 6 |
+| Heartbeat batches | Distinguishes a flat signal from a dead agent | Section 6 |
+| Cross-batch Gorilla state | Saves the first-knot bytes per stream | Rejected for now: one lost batch would make later batches undecodable |
+
+## 9. Tests per stage
+
+- BitWriter and BitReader round trip: widths 1 to 64, writes crossing byte and word boundaries.
+- Gorilla timestamps round trip: D = 0, -63, 64, -64, 65, -255, 256, 257, -2047, 2048, 2049, a one-knot stream, a gap after a restart.
+- Gorilla values round trip: equal values, window reuse, new window, sign change, +0.0 and -0.0, NaN, infinities, leading zeros above 31.
+- Swing and Deadband error bound: constant, step, ramp, sawtooth, seeded noise for several epsilon values, with the filter's own reconstruction method. Include the Deadband counterexample from section 3.
+- Anchor spacing: a 600 s flat signal gives knots exactly 60 s apart, and no two knots are more than 60 s apart on any trace.
+- End to end: agent encode, backend decode, shared reconstruction, then the epsilon check.
+- Envelope: round trip and rejection of bad magic, unknown version, unknown algorithm, truncated section, stream length beyond the body.
+- Randomized inputs use fixed seeds.

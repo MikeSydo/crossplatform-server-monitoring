@@ -16,6 +16,7 @@ Review changes against:
 
 - `AGENTS.md`;
 - `COURSEWORK_CONTEXT.md`;
+- `ARCHITECTURE.md` and `TELEMETRY_PIPELINE.md`;
 - applicable files in `.junie/rules/`;
 - the existing project boundaries and dependency direction.
 
@@ -28,12 +29,19 @@ Check whether:
 - OS-specific code remains behind `IMetricCollector`;
 - shared code remains independent of ASP.NET, Worker Service, EF Core, and UI frameworks;
 - the protocol and schema are changed only with explicit approval and appropriate versioning or migration;
-- authentication, authorization, token handling, and batch idempotency are preserved;
+- items marked Proposed in the detail documents were implemented without approval;
+- the user channel (cookie, antiforgery, roles) and the agent channel (agent token) stay separate, and no endpoint accepts both;
+- enrollment codes, agent secrets, and passwords are stored only as hashes and never logged, returned twice, or placed in URLs;
+- authorization policies match the matrix in `ARCHITECTURE.md`, and role checks are enforced on the server, not only in the UI;
+- batch idempotency holds: the batch row is inserted first in the same transaction as the samples;
+- reconstruction exists once in `Monitoring.Shared` and its method follows the algorithm ID (linear for Swing, step-hold for Deadband);
+- anchors are produced by the filter flush, and the epsilon guarantee still holds;
+- the database keeps two schemas (`app`, `telemetry`), schema-qualified names, and RESTRICT foreign keys;
 - the UI remains operational rather than analytical;
 - new projects, frameworks, dependencies, or infrastructure were introduced without approval;
 - research calculations remain outside the application;
 - tests cover changed contracts and important failure cases;
-- documentation reflects approved architectural changes.
+- documentation reflects approved architectural changes and facts are not duplicated across documents.
 
 ## Output format
 
