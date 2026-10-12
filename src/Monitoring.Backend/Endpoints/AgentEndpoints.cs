@@ -12,11 +12,15 @@ public static class AgentEndpoints
         // TODO(phase 2): the group is open. Task 2.7 adds the AgentToken scheme, the agent policy,
         // and the check that the envelope host ID equals the host_id claim.
         var group = routes.MapGroup("/api/agent");
-        group.MapPost("/batches/raw", IngestRawAsync);
+        group.MapPost("/batches", (HttpContext context, IngestService ingest, CancellationToken cancellationToken) =>
+            IngestAsync(context, ingest, raw: false, cancellationToken));
+        group.MapPost("/batches/raw", (HttpContext context, IngestService ingest, CancellationToken cancellationToken) =>
+            IngestAsync(context, ingest, raw: true, cancellationToken));
         return routes;
     }
 
-    private static async Task<IResult> IngestRawAsync(HttpContext context, IngestService ingest, CancellationToken cancellationToken)
+    // The optimized and the baseline endpoint differ only in the algorithms they accept and in the stream decoding.
+    private static async Task<IResult> IngestAsync(HttpContext context, IngestService ingest, bool raw, CancellationToken cancellationToken)
     {
         if (!string.Equals(context.Request.ContentType, OctetStream, StringComparison.OrdinalIgnoreCase))
         {
@@ -29,7 +33,9 @@ public static class AgentEndpoints
             return Problem(StatusCodes.Status413PayloadTooLarge, "payload_too_large", $"The body exceeds {MaxBodyBytes} bytes.");
         }
 
-        if (!BatchValidator.TryValidateRaw(body, out var batch, out var failure))
+        if (raw
+                ? !BatchValidator.TryValidateRaw(body, out var batch, out var failure)
+                : !BatchValidator.TryValidateOptimized(body, out batch, out failure))
         {
             return Problem(StatusCodes.Status400BadRequest, failure.Code, failure.Detail);
         }
