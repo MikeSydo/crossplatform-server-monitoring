@@ -6,8 +6,9 @@
 # dotenv files
 .env
 
-# Research traces, notebooks, and evaluation output stay outside git
-research/
+# Generated analysis output (traces, run manifest, tables, plots) stays outside git
+/analytics/results/
+.ipynb_checkpoints/
 
 # User-specific files
 *.rsuser

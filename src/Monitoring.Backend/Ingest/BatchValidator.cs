@@ -1,3 +1,4 @@
+using Monitoring.Shared.Gorilla;
 using Monitoring.Shared.Metrics;
 using Monitoring.Shared.Protocol;
 
@@ -8,8 +9,18 @@ public static class BatchValidator
     // 9999-12-31T23:59:59Z, the last second DateTimeOffset can represent.
     private const long MaxUnixSeconds = 253_402_300_799;
 
+    // A Gorilla stream starts with a full knot: 64-bit timestamp and 64-bit value.
+    private const int MinStreamBytes = 16;
+
     /// <summary>Validates a raw-binary batch (algorithm 0) and decodes its points.</summary>
-    public static bool TryValidateRaw(ReadOnlySpan<byte> body, out ParsedBatch? batch, out ValidationFailure failure)
+    public static bool TryValidateRaw(ReadOnlySpan<byte> body, out ParsedBatch? batch, out ValidationFailure failure) =>
+        TryValidate(body, raw: true, out batch, out failure);
+
+    /// <summary>Validates a Gorilla-coded batch (Swing, Deadband, or pass-through) and decodes its knots.</summary>
+    public static bool TryValidateOptimized(ReadOnlySpan<byte> body, out ParsedBatch? batch, out ValidationFailure failure) =>
+        TryValidate(body, raw: false, out batch, out failure);
+
+    private static bool TryValidate(ReadOnlySpan<byte> body, bool raw, out ParsedBatch? batch, out ValidationFailure failure)
     {
         batch = null;
         var error = BatchEnvelopeReader.TryCreate(body, out var reader);
@@ -19,9 +30,11 @@ public static class BatchValidator
             return false;
         }
 
-        if (reader.Header.Algorithm != AlgorithmId.Raw)
+        if (raw != (reader.Header.Algorithm == AlgorithmId.Raw))
         {
-            failure = new ValidationFailure("unsupported_algorithm", "This endpoint accepts only the raw algorithm.");
+            failure = new ValidationFailure(
+                "unsupported_algorithm",
+                raw ? "This endpoint accepts only the raw algorithm." : "This endpoint does not accept the raw algorithm.");
             return false;
         }
 
@@ -44,7 +57,9 @@ public static class BatchValidator
             }
 
             seenKinds |= kindBit;
-            if (!TryDecodeRawSeries(section, stream, out var parsed, out failure))
+            if (raw
+                    ? !TryDecodeRawSeries(section, stream, out var parsed, out failure)
+                    : !TryDecodeGorillaSeries(reader.Header.Algorithm, section, stream, out parsed, out failure))
             {
                 return false;
             }
@@ -88,15 +103,8 @@ public static class BatchValidator
         for (var i = 0; i < count; i++)
         {
             var point = RawPointCodec.Read(stream[(i * ProtocolConstants.RawPointSize)..]);
-            if (point.Timestamp is < 0 or > MaxUnixSeconds)
+            if (!TryCheckPoint(point, out failure))
             {
-                failure = new ValidationFailure("invalid_timestamp", "A timestamp is outside the supported range.");
-                return false;
-            }
-
-            if (!double.IsFinite(point.Value))
-            {
-                failure = new ValidationFailure("non_finite_value", "A value is NaN or infinite.");
                 return false;
             }
 
@@ -114,18 +122,76 @@ public static class BatchValidator
         return true;
     }
 
+    // Knot order and run-start markers are checked by the reconstruction, which also knows the stored last knot.
+    private static bool TryDecodeGorillaSeries(
+        AlgorithmId algorithm,
+        in SeriesSection section,
+        ReadOnlySpan<byte> stream,
+        out ParsedSeries? series,
+        out ValidationFailure failure)
+    {
+        series = null;
+        if (section.KnotCount == 0 || (algorithm == AlgorithmId.Gorilla && section.Epsilon != 0))
+        {
+            failure = new ValidationFailure(
+                "invalid_series",
+                "A series needs at least one knot, and epsilon 0 when no lossy filter is used.");
+            return false;
+        }
+
+        // The first knot takes 16 bytes and every later one at least 2 bits, which bounds the allocation by the stream length.
+        var knots = stream.Length >= MinStreamBytes && section.KnotCount - 1 <= (stream.Length - MinStreamBytes) * 4
+            ? new MetricPoint[section.KnotCount]
+            : null;
+        if (knots is null || !GorillaDecoder.TryDecode(stream, knots))
+        {
+            failure = new ValidationFailure("invalid_stream", "A Gorilla stream is truncated or malformed for its knot count.");
+            return false;
+        }
+
+        foreach (var knot in knots)
+        {
+            if (!TryCheckPoint(knot, out failure))
+            {
+                return false;
+            }
+        }
+
+        series = new ParsedSeries(section.Kind, section.Epsilon, section.RawCount, section.KnotCount, section.AnchorCount, stream.Length, knots);
+        failure = default;
+        return true;
+    }
+
+    private static bool TryCheckPoint(in MetricPoint point, out ValidationFailure failure)
+    {
+        if (point.Timestamp is < 0 or > MaxUnixSeconds)
+        {
+            failure = new ValidationFailure("invalid_timestamp", "A timestamp is outside the supported range.");
+            return false;
+        }
+
+        if (!double.IsFinite(point.Value))
+        {
+            failure = new ValidationFailure("non_finite_value", "A value is NaN or infinite.");
+            return false;
+        }
+
+        failure = default;
+        return true;
+    }
+
     private static ValidationFailure FromEnvelope(EnvelopeError error) => error switch
     {
-        EnvelopeError.TooShort => new("envelope_too_short", "The body is shorter than the batch header."),
-        EnvelopeError.BadMagic => new("bad_magic", "The body does not start with the MS magic bytes."),
-        EnvelopeError.UnsupportedVersion => new("unsupported_version", "The protocol version is not supported."),
-        EnvelopeError.UnknownAlgorithm => new("unknown_algorithm", "The algorithm ID is not known."),
-        EnvelopeError.TruncatedSection => new("truncated_section", "A series section is missing or truncated."),
-        EnvelopeError.UnknownMetricKind => new("unknown_metric_kind", "A metric kind ID is not known."),
-        EnvelopeError.InvalidEpsilon => new("invalid_epsilon", "Epsilon must be finite and not negative."),
-        EnvelopeError.StreamBeyondBody => new("stream_beyond_body", "A stream length exceeds the remaining body."),
-        EnvelopeError.InvalidAnchorCount => new("invalid_anchor_count", "The anchor count exceeds the knot count."),
-        EnvelopeError.TrailingBytes =>new("trailing_bytes", "Unexpected bytes follow the last series."),
-        _ => new("invalid_envelope", "The envelope is malformed."),
+        EnvelopeError.TooShort => new ValidationFailure("envelope_too_short", "The body is shorter than the batch header."),
+        EnvelopeError.BadMagic => new ValidationFailure("bad_magic", "The body does not start with the MS magic bytes."),
+        EnvelopeError.UnsupportedVersion => new ValidationFailure("unsupported_version", "The protocol version is not supported."),
+        EnvelopeError.UnknownAlgorithm => new ValidationFailure("unknown_algorithm", "The algorithm ID is not known."),
+        EnvelopeError.TruncatedSection => new ValidationFailure("truncated_section", "A series section is missing or truncated."),
+        EnvelopeError.UnknownMetricKind => new ValidationFailure("unknown_metric_kind", "A metric kind ID is not known."),
+        EnvelopeError.InvalidEpsilon => new ValidationFailure("invalid_epsilon", "Epsilon must be finite and not negative."),
+        EnvelopeError.StreamBeyondBody => new ValidationFailure("stream_beyond_body", "A stream length exceeds the remaining body."),
+        EnvelopeError.InvalidAnchorCount => new ValidationFailure("invalid_anchor_count", "The anchor count exceeds the knot count."),
+        EnvelopeError.TrailingBytes =>new ValidationFailure("trailing_bytes", "Unexpected bytes follow the last series."),
+        _ => new ValidationFailure("invalid_envelope", "The envelope is malformed."),
     };
 }

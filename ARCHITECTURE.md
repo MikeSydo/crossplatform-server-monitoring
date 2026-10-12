@@ -93,7 +93,7 @@ One host has at most one active credential (partial unique index).
 2. Backend resolves the credential (cache, then database), compares the hash, checks `revoked_at`, and checks that the envelope host ID equals the `host_id` claim.
 3. Backend validates magic, version, algorithm, and size.
 4. In one transaction: insert `ingest_batch` with `ON CONFLICT (host_id, batch_uid) DO NOTHING`. Zero rows means a duplicate: commit, return 200, write nothing else.
-5. For a new batch: decode each series stream, join the first knot to the stored last knot of the series, reconstruct the 1 Hz grid, bulk-insert samples, insert `batch_series` counters, update the last knot and `host.last_seen_at`, commit, return 202.
+5. For a new batch: decode each series stream, join the first knot to the stored last knot of the series, reconstruct the 1 Hz grid, bulk-insert samples, insert `batch_series` counters, update the last knot and `host.last_seen_at`, commit, return 202. Knots are not joined across a run-start marker or when they are more than `T_max` apart (`TELEMETRY_PIPELINE.md` section 3).
 6. Agent deletes the batch from the outbox on 2xx. 400 goes to dead-letter. 401 stops sending until re-enrollment. 429, 5xx, and timeouts retry with exponential backoff and jitter. One batch is in flight at a time, oldest first.
 
 ### 4.4 Viewing hosts and charts
@@ -215,7 +215,7 @@ erDiagram
 ```
 
 Design points:
-- `metric_sample` is narrow: `(series_id, ts, value, kind)`, primary key `(series_id, ts)`, hypertable with 1-day chunks, compression segmented by `series_id`. `kind` is 0 interpolated, 1 knot, 2 anchor. While the envelope carries only the anchor count (`TELEMETRY_PIPELINE.md` section 6), every transmitted point is stored as 1.
+- `metric_sample` is narrow: `(series_id, ts, value, kind)`, primary key `(series_id, ts)`, hypertable with 1-day chunks, compression segmented by `series_id`. `kind` is 0 interpolated, 1 knot, 2 anchor. Which values are written is defined in `TELEMETRY_PIPELINE.md` section 6.
 - The backend stores the reconstructed 1 Hz series. Each series keeps `last_knot_ts` and `last_knot_value` to join knots across batches.
 - Epsilon and counters live in `batch_series` (batch by series) because epsilon has the unit of its metric. `raw_point_count` is N for baseline level 2. `encoded_bytes` is the Gorilla stream length.
 - `ingest_batch.payload_bytes` is the HTTP body length (B_wire).

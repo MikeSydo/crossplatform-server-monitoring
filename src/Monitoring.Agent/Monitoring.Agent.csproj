@@ -14,4 +14,8 @@
   <ItemGroup>
     <ProjectReference Include="..\Monitoring.Shared\Monitoring.Shared.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <Folder Include="research\traces\" />
+  </ItemGroup>
 </Project>

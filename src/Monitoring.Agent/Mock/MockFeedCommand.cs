@@ -1,23 +1,31 @@
 using System.Globalization;
+using Monitoring.Agent.Pipeline;
 using Monitoring.Agent.Transport;
 using Monitoring.Shared.Contracts;
 using Monitoring.Shared.Metrics;
+using Monitoring.Shared.Protocol;
 
 namespace Monitoring.Agent.Mock;
 
 /// <summary>
-/// <c>mock-feed</c>: generates a deterministic trace, exports it to CSV, and sends it to the raw ingest endpoint
-/// in flush-sized batches. Time is simulated, so an hour of data is sent in seconds.
+/// <c>mock-feed</c>: generates a deterministic trace, exports it to CSV, and sends it twice in
+/// flush-sized batches: unchanged to the raw ingest endpoint and through the series pipelines to the
+/// optimized one. Time is simulated, so an hour of data is sent in seconds.
 /// </summary>
 public static class MockFeedCommand
 {
     private const string RawPath = "/api/agent/batches/raw";
+    private const string OptimizedPath = "/api/agent/batches";
     private const long DefaultStart = 1_760_000_000;
 
     private const string Usage = """
-        Usage: mock-feed [--server URL] [--host-id GUID] [--duration SECONDS] [--flush SECONDS]
-                         [--seed N] [--start UNIX_SECONDS] [--out DIRECTORY]
-        Defaults: --server http://localhost:5103, the dev raw host, 3600 s, 30 s, seed 42, start 1760000000, out research/traces.
+        Usage: mock-feed [--server URL] [--host-id GUID] [--optimized-host-id GUID] [--duration SECONDS]
+                         [--flush SECONDS] [--seed N] [--start UNIX_SECONDS] [--out DIRECTORY]
+                         [--filter swing|deadband|gorilla]
+                         [--epsilon-cpu E] [--epsilon-mem E] [--epsilon-disk E] [--epsilon-net E]
+        Defaults: --server http://localhost:5103, the dev raw and optimized hosts, 3600 s, 30 s, seed 42,
+                  start 1760000000, out research/traces, filter swing, epsilon 0.5 (cpu), 0.1 (mem),
+                  0.05 (disk), 1000 (net). The epsilon defaults are development placeholders.
         """;
 
     public static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken = default)
@@ -40,15 +48,18 @@ public static class MockFeedCommand
         using var http = new HttpClient();
         http.BaseAddress = new Uri(options.Server);
         var sender = new BatchSender(http);
-        var result = await FeedAsync(sender, options.HostId, options.Start, options.Duration, options.Flush, traces, cancellationToken);
-        if (result.Failure is { } failure)
+
+        var raw = await FeedAsync(sender, options.HostId, options.Start, 
+            options.Duration, options.Flush, traces, cancellationToken);
+        if (!await ReportAsync("Raw", raw))
         {
-            await Console.Error.WriteLineAsync(failure);
             return 1;
         }
 
-        Console.WriteLine($"Sent {result.Batches} batches, {result.Points} points, {result.BodyBytes} body bytes.");
-        return 0;
+        var optimized = await FeedOptimizedAsync(
+            sender, options.OptimizedHostId, options.Filter, options.Epsilons, options.Start, 
+            options.Duration, options.Flush, traces, cancellationToken);
+        return await ReportAsync($"Optimized ({options.Filter})", optimized) ? 0 : 1;
     }
 
     /// <summary>Sends the traces as consecutive flush windows, oldest first, and stops at the first batch that is not accepted.</summary>
@@ -88,7 +99,11 @@ public static class MockFeedCommand
             var result = await sender.SendAsync(RawPath, body, cancellationToken);
             if (result.Outcome != SendOutcome.Accepted)
             {
-                return new FeedResult(batches, points, bodyBytes, $"Batch {batches + 1} failed: {result.Outcome} (HTTP {(int?)result.Status}).");
+                return new FeedResult(
+                    batches, 
+                    points, 
+                    bodyBytes, 
+                    $"Batch {batches + 1} failed: {result.Outcome} (HTTP {(int?)result.Status}).");
             }
 
             batches++;
@@ -99,11 +114,114 @@ public static class MockFeedCommand
         return new FeedResult(batches, points, bodyBytes, null);
     }
 
+    /// <summary>
+    /// Runs the traces through one <see cref="SeriesPipeline"/> per series and seals a batch at every flush
+    /// window, as the agent does. The open segments are closed after the last window, so every sample is covered.
+    /// </summary>
+    public static async Task<FeedResult> FeedOptimizedAsync(
+        BatchSender sender,
+        Guid hostId,
+        AlgorithmId algorithm,
+        MockEpsilons epsilons,
+        long start,
+        int duration,
+        int flush,
+        IReadOnlyList<(MetricKind Kind, MetricPoint[] Points)> traces,
+        CancellationToken cancellationToken)
+    {
+        var pipelines = new SeriesPipeline[traces.Count];
+        for (var i = 0; i < traces.Count; i++)
+        {
+            pipelines[i] = new SeriesPipeline(traces[i].Kind, FilterFactory.Create(algorithm, 
+                epsilons.For(traces[i].Kind)));
+        }
+
+        try
+        {
+            var cursors = new int[traces.Count];
+            long batches = 0, bodyBytes = 0, points = 0;
+
+            for (var offset = 0; offset < duration; offset += flush)
+            {
+                var windowEnd = start + offset + flush;
+                var isLast = offset + flush >= duration;
+                for (var i = 0; i < traces.Count; i++)
+                {
+                    var trace = traces[i].Points;
+                    while (cursors[i] < trace.Length && trace[cursors[i]].Timestamp < windowEnd)
+                    {
+                        pipelines[i].Add(trace[cursors[i]++]);
+                        points++;
+                    }
+
+                    if (isLast)
+                    {
+                        pipelines[i].Complete();
+                    }
+                }
+
+                var body = BatchAssembler.Seal(algorithm, hostId, 
+                    Guid.CreateVersion7(), pipelines);
+                if (body is null)
+                {
+                    continue;
+                }
+
+                var result = await sender.SendAsync(OptimizedPath, body, cancellationToken);
+                if (result.Outcome != SendOutcome.Accepted)
+                {
+                    return new FeedResult(
+                        batches, 
+                        points, 
+                        bodyBytes, 
+                        $"Batch {batches + 1} " 
+                        + $"failed: {result.Outcome} " 
+                        + $"(HTTP {(int?)result.Status}).");
+                }
+
+                batches++;
+                bodyBytes += body.Length;
+            }
+
+            return new FeedResult(batches, points, bodyBytes, null);
+        }
+        finally
+        {
+            foreach (var pipeline in pipelines)
+            {
+                pipeline.Dispose();
+            }
+        }
+    }
+
     public sealed record FeedResult(long Batches, long Points, long BodyBytes, string? Failure);
+
+    private static async Task<bool> ReportAsync(string label, FeedResult result)
+    {
+        if (result.Failure is { } failure)
+        {
+            await Console.Error.WriteLineAsync($"{label}: {failure}");
+            return false;
+        }
+
+        Console.WriteLine($"{label}: sent {result.Batches} batches, {result.Points} points, {result.BodyBytes} body bytes.");
+        return true;
+    }
 
     private static bool TryParse(string[] args, out Options options)
     {
-        options = new Options("http://localhost:5103", DevHosts.Raw, 3600, 30, 42, DefaultStart, Path.Combine("research", "traces"));
+        options = new Options(
+            "http://localhost:5103", 
+            DevHosts.Raw, 
+            DevHosts.Optimized, 
+            3600, 
+            30, 
+            42, 
+            DefaultStart,
+            Path.Combine("research", "traces"), 
+            AlgorithmId.Swing, 
+            MockEpsilons.Default);
+        
         if (args.Length % 2 != 0)
         {
             return false;
@@ -116,12 +234,18 @@ public static class MockFeedCommand
             {
                 "--server" when Uri.IsWellFormedUriString(value, UriKind.Absolute) => options with { Server = value },
                 "--host-id" when Guid.TryParse(value, out var host) => options with { HostId = host },
+                "--optimized-host-id" when Guid.TryParse(value, out var host) => options with { OptimizedHostId = host },
                 "--duration" when TryPositive(value, out var duration) => options with { Duration = duration },
                 "--flush" when TryPositive(value, out var flush) => options with { Flush = flush },
                 "--seed" when int.TryParse(value, CultureInfo.InvariantCulture, out var seed) => options with { Seed = seed },
                 "--start" when long.TryParse(value, CultureInfo.InvariantCulture, out var start) && start >= 0 =>
                     options with { Start = start },
                 "--out" => options with { OutDirectory = value },
+                "--filter" when TryFilter(value, out var filter) => options with { Filter = filter },
+                "--epsilon-cpu" when TryEpsilon(value, out var e) => options with { Epsilons = options.Epsilons with { Cpu = e } },
+                "--epsilon-mem" when TryEpsilon(value, out var e) => options with { Epsilons = options.Epsilons with { Mem = e } },
+                "--epsilon-disk" when TryEpsilon(value, out var e) => options with { Epsilons = options.Epsilons with { Disk = e } },
+                "--epsilon-net" when TryEpsilon(value, out var e) => options with { Epsilons = options.Epsilons with { Net = e } },
                 _ => null,
             };
 
@@ -139,5 +263,45 @@ public static class MockFeedCommand
     private static bool TryPositive(string text, out int value) =>
         int.TryParse(text, CultureInfo.InvariantCulture, out value) && value > 0;
 
-    private sealed record Options(string Server, Guid HostId, int Duration, int Flush, int Seed, long Start, string OutDirectory);
+    private static bool TryEpsilon(string text, out float value) =>
+        float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value) && float.IsFinite(value) && value >= 0;
+
+    private static bool TryFilter(string text, out AlgorithmId filter)
+    {
+        (var known, filter) = text switch
+        {
+            "swing" => (true, AlgorithmId.Swing),
+            "deadband" => (true, AlgorithmId.Deadband),
+            "gorilla" => (true, AlgorithmId.Gorilla),
+            _ => (false, AlgorithmId.Raw),
+        };
+        return known;
+    }
+
+    private sealed record Options(
+        string Server,
+        Guid HostId,
+        Guid OptimizedHostId,
+        int Duration,
+        int Flush,
+        int Seed,
+        long Start,
+        string OutDirectory,
+        AlgorithmId Filter,
+        MockEpsilons Epsilons);
+}
+
+/// <summary>Error bound per metric, in the unit of the metric: percent for CPU, memory, and disk,
+/// bytes per second for network.</summary>
+public sealed record MockEpsilons(float Cpu, float Mem, float Disk, float Net)
+{
+    public static readonly MockEpsilons Default = new(0.5f, 0.1f, 0.05f, 1000f);
+
+    public float For(MetricKind kind) => kind switch
+    {
+        MetricKind.CpuUsage => Cpu,
+        MetricKind.MemUsed => Mem,
+        MetricKind.DiskUsed => Disk,
+        _ => Net,
+    };
 }
