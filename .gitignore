@@ -6,6 +6,9 @@
 # dotenv files
 .env
 
+# Research traces, notebooks, and evaluation output stay outside git
+research/
+
 # User-specific files
 *.rsuser
 *.suo

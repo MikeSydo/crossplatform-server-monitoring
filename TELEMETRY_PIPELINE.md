@@ -102,21 +102,44 @@ Header, 37 bytes:
 | batch ID (UUID v7) | 16 | decided |
 | series count | 1 | decided |
 
-Series section, 11 bytes plus stream, repeated `series count` times:
+Series section, 13 bytes plus stream, repeated `series count` times:
 
 | Field | Size |
 |---|---|
 | metric kind | 1 |
 | epsilon (float32) | 4 |
 | raw sample count (N) | 2 |
-| knot count | 2 |
+| knot count (includes anchors) | 2 |
+| anchor count | 2 |
 | stream length in bytes | 2 |
 | Gorilla stream, padded to a byte | stream length |
 
+Algorithm IDs (equal to `telemetry.codec_algorithm.id`):
+
+| ID | Code | Reconstruction | Stream content |
+|---|---|---|---|
+| 0 | `raw` | none (points are stored as sent) | N points of 16 bytes, baseline endpoint |
+| 1 | `swing` | linear | Gorilla |
+| 2 | `deadband` | step-hold | Gorilla |
+| 3 | `gorilla` | linear | Gorilla without a lossy filter (pass-through, Y = 0) |
+
+Metric kinds (equal to `telemetry.metric_kind.id`):
+
+| ID | Code | Unit |
+|---|---|---|
+| 1 | `cpu.usage` | percent |
+| 2 | `mem.used` | percent |
+| 3 | `disk.used` | percent |
+| 4 | `net.rx` | bytes per second |
+| 5 | `net.tx` | bytes per second |
+
+- UUIDs (host ID, batch ID) are written in RFC 4122 byte order, so the bytes match the text form and the PostgreSQL `uuid` type.
+- Raw stream (algorithm 0): N points, each a little-endian `int64` Unix seconds followed by a little-endian `float64`. Knot count equals the raw sample count N, stream length is `16 * N`, epsilon is 0.
+- Anchor count (decision A18): the number of knots in the stream that were produced by an anchor flush (section 4). It is at most the knot count, and 0 for the raw algorithm. Only the count travels, not which knots are anchors. The backend stores it in `batch_series.anchor_count` and writes every transmitted point to `metric_sample` with `kind` 1 (knot). The `kind` values 0 (interpolated) and 2 (anchor) are defined in `ARCHITECTURE.md` section 5 but are not written while the envelope carries only the count.
 - Batch ID is `Guid.CreateVersion7()`: unique across reinstalls and sortable.
 - A batch is sealed every flush interval (10 to 30 s). An open Swing segment stays in the filter and its knot travels in a later batch. Delay is bounded by `T_max` plus one flush interval.
 - Idle heartbeat (approved): if no batch was sent for `T_max`, the agent seals a batch with series count 0 (37 bytes) at the next flush tick. Anchors normally keep data batches flowing, so this only fires when collectors produce nothing. The backend accepts it and only updates `last_seen_at`. It has no `batch_series` rows, so X queries over `batch_series` exclude it, and `payload_bytes` of such batches is reported separately.
-- Fixed overhead for 5 series: 92 bytes of header and sections, plus up to 80 bytes of first knots. Against level 2 (800 B at 10 s, 2400 B at 30 s) that is up to 21.5 % and 7.2 %. The flush interval is therefore a research parameter.
+- Fixed overhead for 5 series: 102 bytes of header and sections, plus up to 80 bytes of first knots. Against level 2 (800 B at 10 s, 2400 B at 30 s) that is up to 22.8 % and 7.6 %. The flush interval is therefore a research parameter.
 - Any change to magic, header fields, section layout, or encoding rules needs developer approval and a protocol version bump.
 
 ## 7. S5 Outbox and S6 Transport
@@ -130,7 +153,7 @@ Series section, 11 bytes plus stream, repeated `series count` times:
 
 | Item | Effect | Note |
 |---|---|---|
-| Round-in-range Swing knot values (approved for phase 3 only, GOAL.md decision A14) | Choose the value with the fewest significant mantissa bits inside the allowed interval. The error guarantee is unchanged. Gorilla XOR benefits directly | Could be a separate algorithm ID so both variants are compared on the same traces |
+| Round-in-range Swing knot values (approved for phase 3 only, `GOAL.md` decision A14) | Choose the value with the fewest significant mantissa bits inside the allowed interval. The error guarantee is unchanged. Gorilla XOR benefits directly | Could be a separate algorithm ID so both variants are compared on the same traces |
 | Cross-batch Gorilla state | Saves the first-knot bytes per stream | Rejected for now: one lost batch would make later batches undecodable |
 
 ## 9. Tests per stage

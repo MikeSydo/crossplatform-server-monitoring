@@ -65,6 +65,7 @@ Policies are attached to endpoint groups, so a new endpoint inherits its group r
 | `GET/POST /api/users`, `PATCH /api/users/{id}` | Manage users | | | | yes |
 | `POST /api/agent/enroll` | Redeem code for token | with valid code | | | |
 | `POST /api/agent/batches` | Send telemetry | | own host only | | |
+| `POST /api/agent/batches/raw` | Baseline telemetry: same envelope, raw-binary algorithm (decision A11) | | own host only | | |
 | `GET /healthz` | Container health | yes | | | |
 
 ## 4. Flows
@@ -214,7 +215,7 @@ erDiagram
 ```
 
 Design points:
-- `metric_sample` is narrow: `(series_id, ts, value, kind)`, primary key `(series_id, ts)`, hypertable with 1-day chunks, compression segmented by `series_id`. `kind` is 0 interpolated, 1 knot, 2 anchor, so transmitted points stay identifiable.
+- `metric_sample` is narrow: `(series_id, ts, value, kind)`, primary key `(series_id, ts)`, hypertable with 1-day chunks, compression segmented by `series_id`. `kind` is 0 interpolated, 1 knot, 2 anchor. While the envelope carries only the anchor count (`TELEMETRY_PIPELINE.md` section 6), every transmitted point is stored as 1.
 - The backend stores the reconstructed 1 Hz series. Each series keeps `last_knot_ts` and `last_knot_value` to join knots across batches.
 - Epsilon and counters live in `batch_series` (batch by series) because epsilon has the unit of its metric. `raw_point_count` is N for baseline level 2. `encoded_bytes` is the Gorilla stream length.
 - `ingest_batch.payload_bytes` is the HTTP body length (B_wire).
@@ -222,11 +223,14 @@ Design points:
 - Users are a small `app_user` table with a checked `role` column and `security_stamp`. Full ASP.NET Core Identity tables are not used.
 - Foreign keys use RESTRICT. Hosts are archived, not deleted, so experiment data survives.
 - `metric_kind` and `codec_algorithm` are lookup tables seeded by migrations. `codec_algorithm.id` equals the envelope algorithm ID.
+- Chunks older than 7 days are compressed by a compression policy.
+- `host.created_by`, `enrollment_code.created_by`, and `agent_credential.revoked_by` reference `app_user`. Until `app_user` exists (task 5.1) the phase 1 migrations omit these columns, and the `app_user` migration adds them.
 - Column lists in the diagram are the planned shape. The migrations are the source of truth once they exist.
 
 ## 6. Configuration and secrets
 
-- Backend settings come from environment variables. Compose provides `ConnectionStrings__Default`, `BOOTSTRAP_ADMIN_USERNAME`, `BOOTSTRAP_ADMIN_PASSWORD`.
+- Backend settings come from environment variables. Compose provides `ConnectionStrings__Default`, `BOOTSTRAP_ADMIN_USERNAME`, `BOOTSTRAP_ADMIN_PASSWORD`. A backend run on the host (development) takes `ConnectionStrings:Default` from `dotnet user-secrets`, never from `appsettings*.json`.
+- The EF Core migration history table is `app.__ef_migrations_history`, so `public` stays empty.
 - ASP.NET Core Data Protection keys are persisted to a volume so restarts keep sessions.
 - Agent settings: server URL, flush interval (10 to 30 s), epsilon per metric, filter choice. Token and outbox live in the agent state directory, never in `appsettings*.json`.
 - TLS is required beyond a local demo, because the bearer token and the session cookie are credentials.
@@ -235,7 +239,7 @@ Design points:
 
 | Unit | Form | State |
 |---|---|---|
-| `db` | TimescaleDB on PostgreSQL, pinned image tag, port not published, `pg_isready` health check | volume `pgdata` |
+| `db` | TimescaleDB on PostgreSQL, pinned image tag, port not published, `pg_isready` health check. For development, `docker-compose.dev.yml` publishes `127.0.0.1:5432` (backend on the host, DataGrip) | volume `pgdata` |
 | `backend` | Multi-stage image: Node builds `Monitoring.Web`, .NET SDK publishes `Monitoring.Backend`, ASP.NET runtime serves both. Applies migrations at startup and creates the bootstrap Admin | volume for Data Protection keys |
 | `demo-agent` | Optional Linux agent container, compose profile `demo` | volume for token and outbox |
 | Agent on Linux | Self-contained publish, systemd unit, dedicated non-root user | `/var/lib/monitoring-agent` |
@@ -259,6 +263,7 @@ Approved by the developer (part of the decided design):
 | Per-series envelope sections | `TELEMETRY_PIPELINE.md` section 6 |
 | Idle heartbeat batch (decision A12 in `GOAL.md`) | `TELEMETRY_PIPELINE.md` section 6 |
 | `Microsoft.AspNetCore.Mvc.Testing` for backend endpoint tests | `Monitoring.Tests.Unit` |
+| `Testcontainers.PostgreSql`: a TimescaleDB container per test run for backend tests (decision A15) | `Monitoring.Tests.Unit` |
 | Folder layout in section 10 | All projects |
 
 Nothing is pending approval at the moment.
@@ -275,14 +280,15 @@ src/
     Gorilla/          GorillaEncoderState, GorillaEncoder, GorillaDecoder
     Filters/          ILossyFilter, SwingFilter, DeadbandFilter, PassThroughFilter, AnchorPolicy
     Reconstruction/   SignalReconstructor (linear for Swing, step-hold for Deadband)
-    Protocol/         ProtocolConstants, AlgorithmId, BatchHeader, SeriesSection, BatchEnvelope
-    Contracts/        HTTP DTOs: Auth, Host, Enrollment, Metric
+    Protocol/         ProtocolConstants, AlgorithmId, BatchHeader, SeriesSection, BatchEnvelopeWriter, BatchEnvelopeReader, EnvelopeError, RawPointCodec
+    Contracts/        HTTP DTOs: Auth, Host, Enrollment, Metric. DevHosts (phase 1 only, removed in task 2.8)
   Monitoring.Agent/
     Program.cs, Worker.cs, AgentOptions.cs, appsettings*.json   run and enroll modes, 1 Hz loop, flush timer
     Collectors/       IMetricCollector, CollectorFactory, DiskCollector, Linux/ (collectors and /proc parsers), Windows/ (PDH)
     Pipeline/         SeriesPipeline, FilterFactory, BatchAssembler
     Outbox/           IOutbox, SqliteOutbox, InMemoryOutbox
     Transport/        BatchSender, BackoffPolicy, EnrollmentClient
+    Mock/             MockTraceGenerator, RawBatchAssembler, TraceExporter, MockFeedCommand (phase 1, decision A8)
     Credentials/      ICredentialStore, FileCredentialStore (0600), DpapiCredentialStore
     Cli/              EnrollCommand
   Monitoring.Backend/
@@ -290,8 +296,8 @@ src/
     Endpoints/        Auth, Host, Metric, User, Agent (enroll, batches), Health
     Auth/             AuthPolicies, AuthExtensions, AgentTokenAuthenticationHandler, AgentTokenCache, TokenFormat, SecretHasher, BootstrapAdminSeeder
     Enrollment/       EnrollmentService
-    Ingest/           IngestService, BatchValidator, SampleWriter
-    Hosts/            HostService, HostStatusCalculator
+    Ingest/           IngestService, BatchValidator, SampleWriter, ParsedBatch
+    Hosts/            HostService, HostStatusCalculator, DevHostSeeder (phase 1 only, removed in task 2.8)
     Metrics/          MetricQueryService
     Users/            UserService
     Data/             MonitoringDbContext, Entities/, Configurations/, Migrations/
@@ -307,4 +313,4 @@ tests/
   Monitoring.Tests.Unit/   Bits, Gorilla, Filters, Reconstruction, Protocol, Agent, Backend
 ```
 
-Root files: `Dockerfile`, `docker-compose.yml`, `.env.example`, `research/` (outside git: traces, notebooks, evaluation SQL).
+Root files: `Dockerfile`, `docker-compose.yml`, `docker-compose.dev.yml`, `.env.example`, `research/` (outside git: traces, notebooks, evaluation SQL).
