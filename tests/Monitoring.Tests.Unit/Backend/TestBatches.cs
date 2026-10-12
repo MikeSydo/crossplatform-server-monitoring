@@ -8,7 +8,7 @@ internal static class TestBatches
 {
     public const long Start = 1_760_000_000;
 
-    // Layout of a one-series raw batch: header, one 11-byte section, then the stream.
+    // Layout of a one-series raw batch: header, one 13-byte section, then the stream.
     public const int SectionOffset = ProtocolConstants.HeaderSize;
     public const int StreamOffset = SectionOffset + ProtocolConstants.SeriesSectionSize;
 

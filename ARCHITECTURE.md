@@ -215,7 +215,7 @@ erDiagram
 ```
 
 Design points:
-- `metric_sample` is narrow: `(series_id, ts, value, kind)`, primary key `(series_id, ts)`, hypertable with 1-day chunks, compression segmented by `series_id`. `kind` is 0 interpolated, 1 knot, 2 anchor, so transmitted points stay identifiable.
+- `metric_sample` is narrow: `(series_id, ts, value, kind)`, primary key `(series_id, ts)`, hypertable with 1-day chunks, compression segmented by `series_id`. `kind` is 0 interpolated, 1 knot, 2 anchor. While the envelope carries only the anchor count (`TELEMETRY_PIPELINE.md` section 6), every transmitted point is stored as 1.
 - The backend stores the reconstructed 1 Hz series. Each series keeps `last_knot_ts` and `last_knot_value` to join knots across batches.
 - Epsilon and counters live in `batch_series` (batch by series) because epsilon has the unit of its metric. `raw_point_count` is N for baseline level 2. `encoded_bytes` is the Gorilla stream length.
 - `ingest_batch.payload_bytes` is the HTTP body length (B_wire).
