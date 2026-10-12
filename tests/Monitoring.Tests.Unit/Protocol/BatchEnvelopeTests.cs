@@ -23,7 +23,7 @@ public class BatchEnvelopeTests
                 RawPointCodec.Write(stream.AsSpan(p * ProtocolConstants.RawPointSize), new MetricPoint(100 + p, s + p * 0.5));
             }
 
-            var section = new SeriesSection((MetricKind)(s + 1), 0f, (ushort)pointsPerSeries, (ushort)pointsPerSeries, (ushort)streamLength);
+            var section = new SeriesSection((MetricKind)(s + 1), 0f, (ushort)pointsPerSeries, (ushort)pointsPerSeries, (ushort)(s % 3), (ushort)streamLength);
             Assert.True(writer.TryAddSeries(section, stream));
         }
 
@@ -50,6 +50,7 @@ public class BatchEnvelopeTests
             Assert.Equal((MetricKind)(s + 1), section.Kind);
             Assert.Equal(3, section.RawCount);
             Assert.Equal(3, section.KnotCount);
+            Assert.Equal(s % 3, section.AnchorCount);
             Assert.Equal(48, stream.Length);
             Assert.Equal(new MetricPoint(101, s + 0.5), RawPointCodec.Read(stream[ProtocolConstants.RawPointSize..]));
         }
@@ -197,7 +198,7 @@ public class BatchEnvelopeTests
     {
         var buffer = new byte[ProtocolConstants.HeaderSize + ProtocolConstants.SeriesSectionSize + 16];
         var writer = new BatchEnvelopeWriter(buffer, new BatchHeader(AlgorithmId.Raw, HostId, BatchId, 1));
-        var section = new SeriesSection(MetricKind.CpuUsage, 0f, 1, 1, 16);
+        var section = new SeriesSection(MetricKind.CpuUsage, 0f, 1, 1, 0, 16);
 
         Assert.False(writer.TryAddSeries(section, new byte[15]));
         Assert.True(writer.TryAddSeries(section, new byte[16]));
@@ -210,6 +211,33 @@ public class BatchEnvelopeTests
         var buffer = new byte[ProtocolConstants.HeaderSize + ProtocolConstants.SeriesSectionSize + 15];
         var writer = new BatchEnvelopeWriter(buffer, new BatchHeader(AlgorithmId.Raw, HostId, BatchId, 1));
 
-        Assert.False(writer.TryAddSeries(new SeriesSection(MetricKind.CpuUsage, 0f, 1, 1, 16), new byte[16]));
+        Assert.False(writer.TryAddSeries(new SeriesSection(MetricKind.CpuUsage, 0f, 1, 1, 0, 16), new byte[16]));
+    }
+
+    [Theory]
+    [InlineData(3, 3, EnvelopeError.None)]
+    [InlineData(3, 4, EnvelopeError.InvalidAnchorCount)]
+    [InlineData(3, 65535, EnvelopeError.InvalidAnchorCount)]
+    public void AnchorCountAboveKnotCount_IsRejected(ushort knots, ushort anchors, EnvelopeError expected)
+    {
+        var body = Build(1);
+        BitConverter.TryWriteBytes(body.AsSpan(ProtocolConstants.HeaderSize + 7, 2), knots);
+        BitConverter.TryWriteBytes(body.AsSpan(ProtocolConstants.HeaderSize + 9, 2), anchors);
+
+        Assert.Equal(EnvelopeError.None, BatchEnvelopeReader.TryCreate(body, out var reader));
+        Assert.Equal(expected, reader.TryReadNext(out _, out _));
+    }
+
+    [Fact]
+    public void SeriesSection_HasFixedLayoutWithAnchorCountBeforeStreamLength()
+    {
+        var buffer = new byte[ProtocolConstants.SeriesSectionSize];
+        SeriesSection.Write(buffer, new SeriesSection(MetricKind.NetTx, 0f, 0x0102, 0x0304, 0x0506, 0x0708));
+
+        Assert.Equal(13, buffer.Length);
+        Assert.Equal(new byte[] { 0x02, 0x01 }, buffer[5..7]);
+        Assert.Equal(new byte[] { 0x04, 0x03 }, buffer[7..9]);
+        Assert.Equal(new byte[] { 0x06, 0x05 }, buffer[9..11]);
+        Assert.Equal(new byte[] { 0x08, 0x07 }, buffer[11..13]);
     }
 }

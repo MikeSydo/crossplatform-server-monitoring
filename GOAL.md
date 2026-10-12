@@ -205,9 +205,11 @@ Exit criteria:
 | A10 | Agent is distributed through GitHub Releases with install scripts for Linux and Windows. winget and Scoop only if time remains. The server is published as a container image | 2026-10-10 |
 | A11 | The baseline endpoint uses the same envelope as the optimized one with the raw-binary algorithm ID, so both are measured with identical framing. Level 2 by formula (16 bytes times N) stays available from `raw_point_count` | 2026-10-10 |
 | A12 | Heartbeat: an empty batch (header only, zero series, 37 bytes) is sent only when no batch was sent for `T_max`. In normal operation anchors already produce data batches, so it covers a live agent whose collectors produce nothing. Host status is Online if any batch arrived within `T_max` + 2 flush intervals | 2026-10-10 |
+| A14 | Round-in-range Swing knot values (the value with the fewest significant mantissa bits inside the allowed interval) are approved for phase 3 only, as a separate algorithm ID. The error guarantee is unchanged. Text restored from `TELEMETRY_PIPELINE.md` section 8 and the `implement-lossy-filter` skill | 2026-10-12 |
 | A15 | Backend tests use `Testcontainers.PostgreSql` (a TimescaleDB container per test run), only in `Monitoring.Tests.Unit` | 2026-10-11 |
 | A16 | The database port is not published by `docker-compose.yml`. `docker-compose.dev.yml` publishes `127.0.0.1:5432` for the host-run backend and DataGrip | 2026-10-11 |
 | A17 | Protocol v1 numeric IDs: algorithm raw 0, swing 1, deadband 2, gorilla 3. Metric kinds 1 to 5 (cpu.usage, mem.used, disk.used, net.rx, net.tx). Raw stream layout and UUID byte order in `TELEMETRY_PIPELINE.md` section 6 | 2026-10-11 |
+| A18 | The series section carries `anchor count` (uint16), so the section grows from 11 to 13 bytes and `batch_series.anchor_count` is filled from the envelope. Protocol version stays 1 because no v1 batch has left the development environment. Per-point anchor flags are not transmitted | 2026-10-12 |
 
 ## Temporary shortcuts
 
@@ -240,6 +242,7 @@ One line per verified task: date, task ID, evidence (test names, command, or que
 | 2026-10-11 | 1.9 | `RawIngestEndpointTests`: valid batch and counters, duplicate, zero series, unknown and archived host, 15 invalid payload cases, non-monotonic rollback, 415, 413, 405 |
 | 2026-10-11 | 1.11 | `MockFeedEndToEndTests.DevHosts_AreSeededInDevelopment` |
 | 2026-10-11 | 1.3 (partial) | `MetricPoint` is 16 bytes, `MetricKind` done. `BitWriter` and `BitReader` not started |
+| 2026-10-12 | 1.6 (A18) | Series section 13 bytes with `anchor count`, `BatchEnvelopeTests` (layout, anchor above knots rejected), `RawIngestEndpointTests` (anchor cases). `dotnet test`: 110 passed, 0 warnings |
 | 2026-10-11 | 1.10 (partial) | `MockTraceGeneratorTests`, `MockFeedEndToEndTests` (trace stored point for point, CSV round trip). Not yet run against the compose database. The optimized feed waits for 1.5 and 1.8 |
 | 2026-10-11 | 1.12 (partial) | Raw endpoint cases covered. Optimized endpoint and the reconstruction comparison wait for 1.8 |
 | 2026-10-11 | 1.2 (not verified) | `docker-compose.yml` and `docker-compose.dev.yml` written. `.env.example` and the compose run wait for developer-created credentials |

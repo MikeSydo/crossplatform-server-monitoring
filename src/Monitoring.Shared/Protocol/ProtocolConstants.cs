@@ -7,6 +7,6 @@ public static class ProtocolConstants
     public const byte Version = 1;
 
     public const int HeaderSize = 37;
-    public const int SeriesSectionSize = 11;
+    public const int SeriesSectionSize = 13;
     public const int RawPointSize = 16;
 }

@@ -8,6 +8,7 @@ public sealed record ParsedSeries(
     double Epsilon,
     int RawCount,
     int KnotCount,
+    int AnchorCount,
     int EncodedBytes,
     MetricPoint[] Points);
 

@@ -115,7 +115,7 @@ public sealed class IngestService(NpgsqlDataSource dataSource, SampleWriter samp
             INSERT INTO telemetry.batch_series
                 (series_id, batch_id, epsilon, raw_point_count, knot_count, anchor_count, encoded_bytes)
             VALUES
-                (@series_id, @batch_id, @epsilon, @raw_point_count, @knot_count, 0, @encoded_bytes)
+                (@series_id, @batch_id, @epsilon, @raw_point_count, @knot_count, @anchor_count, @encoded_bytes)
             """,
             connection);
         command.Parameters.AddWithValue("series_id", seriesId);
@@ -123,6 +123,7 @@ public sealed class IngestService(NpgsqlDataSource dataSource, SampleWriter samp
         command.Parameters.AddWithValue("epsilon", series.Epsilon);
         command.Parameters.AddWithValue("raw_point_count", series.RawCount);
         command.Parameters.AddWithValue("knot_count", series.KnotCount);
+        command.Parameters.AddWithValue("anchor_count", series.AnchorCount);
         command.Parameters.AddWithValue("encoded_bytes", series.EncodedBytes);
         await command.ExecuteNonQueryAsync(ct);
     }

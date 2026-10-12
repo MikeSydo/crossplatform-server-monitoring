@@ -207,6 +207,8 @@ public class RawIngestEndpointTests(BackendFixture backend)
     [InlineData("unknown metric kind", "unknown_metric_kind")]
     [InlineData("count mismatch", "invalid_series")]
     [InlineData("non zero epsilon", "invalid_series")]
+    [InlineData("non zero anchor count", "invalid_series")]
+    [InlineData("anchor count above knots", "invalid_anchor_count")]
     [InlineData("repeated timestamp", "non_monotonic_timestamps")]
     [InlineData("nan value", "non_finite_value")]
     [InlineData("negative timestamp", "invalid_timestamp")]
@@ -243,6 +245,12 @@ public class RawIngestEndpointTests(BackendFixture backend)
                 return body;
             case "non zero epsilon":
                 BinaryPrimitives.WriteSingleLittleEndian(body.AsSpan(TestBatches.SectionOffset + 1), 1f);
+                return body;
+            case "non zero anchor count":
+                BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(TestBatches.SectionOffset + 9), 1);
+                return body;
+            case "anchor count above knots":
+                BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(TestBatches.SectionOffset + 9), 11);
                 return body;
             case "repeated timestamp":
                 BinaryPrimitives.WriteInt64LittleEndian(

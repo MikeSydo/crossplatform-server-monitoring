@@ -75,11 +75,12 @@ public static class BatchValidator
             || count == 0
             || section.RawCount != count
             || section.KnotCount != count
+            || section.AnchorCount != 0
             || section.Epsilon != 0)
         {
             failure = new ValidationFailure(
                 "invalid_series",
-                "A raw series needs at least one point, epsilon 0, and raw count and knot count equal to the stream length divided by 16.");
+                "A raw series needs at least one point, epsilon 0, anchor count 0, and raw count and knot count equal to the stream length divided by 16.");
             return false;
         }
 
@@ -108,7 +109,7 @@ public static class BatchValidator
             points[i] = point;
         }
 
-        series = new ParsedSeries(section.Kind, section.Epsilon, section.RawCount, section.KnotCount, stream.Length, points);
+        series = new ParsedSeries(section.Kind, section.Epsilon, section.RawCount, section.KnotCount, section.AnchorCount, stream.Length, points);
         failure = default;
         return true;
     }
@@ -123,7 +124,8 @@ public static class BatchValidator
         EnvelopeError.UnknownMetricKind => new("unknown_metric_kind", "A metric kind ID is not known."),
         EnvelopeError.InvalidEpsilon => new("invalid_epsilon", "Epsilon must be finite and not negative."),
         EnvelopeError.StreamBeyondBody => new("stream_beyond_body", "A stream length exceeds the remaining body."),
-        EnvelopeError.TrailingBytes => new("trailing_bytes", "Unexpected bytes follow the last series."),
+        EnvelopeError.InvalidAnchorCount => new("invalid_anchor_count", "The anchor count exceeds the knot count."),
+        EnvelopeError.TrailingBytes =>new("trailing_bytes", "Unexpected bytes follow the last series."),
         _ => new("invalid_envelope", "The envelope is malformed."),
     };
 }

@@ -12,4 +12,5 @@ public enum EnvelopeError
     InvalidEpsilon,
     StreamBeyondBody,
     TrailingBytes,
+    InvalidAnchorCount,
 }

@@ -30,7 +30,7 @@ public static class RawBatchAssembler
                 RawPointCodec.Write(stream.AsSpan(i * ProtocolConstants.RawPointSize), points.Span[i]);
             }
 
-            var section = new SeriesSection(kind, 0f, (ushort)points.Length, (ushort)points.Length, (ushort)stream.Length);
+            var section = new SeriesSection(kind, 0f, (ushort)points.Length, (ushort)points.Length, 0, (ushort)stream.Length);
             writer.TryAddSeries(section, stream);
         }
 
