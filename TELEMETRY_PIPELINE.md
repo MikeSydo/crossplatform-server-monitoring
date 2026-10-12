@@ -44,8 +44,11 @@ Contract: for every raw sample, `|v(t) - v_hat(t)| <= epsilon`, where `v_hat` is
 Rules:
 - The reconstruction method is selected by algorithm ID. Linear interpolation is wrong for Deadband: with epsilon 1 and samples 10, 10, 10, 10, 20 the knots are (0, 10) and (4, 20), and interpolation yields 17.5 at t = 3 where the true value is 10.
 - One reconstruction implementation lives in `Monitoring.Shared`. The backend and the error-bound tests both call it.
-- Swing closes a segment when a sample leaves the slope interval. The closing knot sits at the previous sample time with any value inside the interval, and it starts the next segment.
+- Swing closes a segment when a sample leaves the slope interval. The closing knot sits at the previous sample time with any value inside the interval (the implementation takes the middle slope), and it starts the next segment.
 - If two consecutive samples are more than 2 s apart, the filter flushes, resets, and starts a new segment. The backend does not interpolate across that gap.
+- Run-start marker (`GOAL.md` decision A19): knots of one segment can be up to `T_max` apart, so knot spacing alone cannot show a gap. The first knot of every run (pipeline start, first sample after a gap) is therefore written to the stream twice, with the same time and value. The backend stores it once and does not join it to the knot before it. Any other repeated or decreasing knot time is rejected.
+- The backend also never joins two knots that are more than `T_max` apart. Anchors make this true for every run, and it bounds the reconstruction to `T_max - 1` points per knot.
+- Epsilon travels as float32. The filter works with that float32 value, so the guarantee holds for the epsilon stored by the backend.
 - Interface sketch: `bool TryAdd(in MetricPoint sample, out MetricPoint knot)`, `bool TryFlush(out MetricPoint knot)`, `void Reset()`, plus `Epsilon` and `Algorithm`.
 
 ## 4. S2 Anchor policy
@@ -54,8 +57,9 @@ Rules:
 - The anchor is a filter flush, not a raw sample. When `now - lastKnotTime >= T_max`, the policy calls `filter.TryFlush`.
   - Swing: close the open segment at the latest sample with a value inside the current slope interval, then start the next segment from that knot. Injecting the raw sample could break epsilon for earlier points of the segment.
   - Deadband: repeat the last emitted value at the current time. Exact under step-hold, costs 1 value bit in Gorilla.
-- Cost is at most one extra knot per series per 60 s. Anchors are counted in `anchor_count`.
-- Consequence: knot spacing is 1 to 60 s, so timestamp delta-of-delta is always within [-59, 59] during uninterrupted sampling.
+- Samples 2 s apart (a missed tick, not a gap) can step over `T_max`. If the next sample is more than `T_max` after the last knot, the flush happens at the previous sample first, so two knots of a run are never more than `T_max` apart.
+- Cost is at most one extra knot per series per 60 s. Anchors are counted in `anchor_count`. A flush before a gap or at shutdown is not an anchor.
+- Consequence: inside a run knot spacing is 1 to 60 s and the run-start marker has delta 0, so timestamp delta-of-delta stays within [-60, 60] and fits the 7-bit class.
 
 ## 5. S3 Gorilla encoding
 
@@ -82,10 +86,11 @@ Values (XOR with the previous value bits):
 | new window | `11` + 5-bit leading zeros + 6-bit length + bits | 13 + meaningful |
 
 - Leading zeros are capped at 31. A meaningful length of 64 is stored as 0.
+- Bit order and payloads (`GOAL.md` decision A22): bits are written most significant first, and the last byte is padded with zero bits. The first knot is the timestamp as a 64-bit two's complement integer followed by the IEEE 754 bits of the value. Payloads of the `10`, `110`, and `1110` classes are offset-binary: D minus the lower bound of the range (D + 63, D + 255, D + 2047). The `1111` class carries D as a 32-bit two's complement integer. The encoder refuses a knot whose D does not fit 32 bits.
 - Bit tools: `BitOperations.LeadingZeroCount`, `TrailingZeroCount`, `BitConverter.DoubleToUInt64Bits`.
 - Encoder state is a plain struct held between appends. `BitWriter` is a `ref struct` created over the rented buffer for each append, because a `ref struct` cannot be a field.
-- Worst case per knot is 36 + 77 = 113 bits. With one knot per second and a 30 s flush a stream needs at most about 426 bytes, so a 1 KiB buffer from `ArrayPool<byte>.Shared` never grows.
-- Decoding requires the knot count from the section header and rejects truncated input.
+- Worst case per knot is 36 + 77 = 113 bits. With one knot per second and a 30 s flush a stream needs at most about 426 bytes, so a 1 KiB buffer from `ArrayPool<byte>.Shared` never grows. A longer stream (only the mock feeder with a long flush) moves to a larger rented buffer.
+- Decoding requires the knot count from the section header. The decoder rejects a stream that is truncated, has a window longer than 64 bits, reuses a window before one exists, overflows the timestamp, or continues past the padding. The knot count is authoritative: zero padding bits cannot be told apart from short knots.
 
 ## 6. S4 Batch envelope (draft v1)
 
@@ -109,7 +114,7 @@ Series section, 13 bytes plus stream, repeated `series count` times:
 | metric kind | 1 |
 | epsilon (float32) | 4 |
 | raw sample count (N) | 2 |
-| knot count (includes anchors) | 2 |
+| knot count (includes anchors and run-start markers) | 2 |
 | anchor count | 2 |
 | stream length in bytes | 2 |
 | Gorilla stream, padded to a byte | stream length |
@@ -135,11 +140,14 @@ Metric kinds (equal to `telemetry.metric_kind.id`):
 
 - UUIDs (host ID, batch ID) are written in RFC 4122 byte order, so the bytes match the text form and the PostgreSQL `uuid` type.
 - Raw stream (algorithm 0): N points, each a little-endian `int64` Unix seconds followed by a little-endian `float64`. Knot count equals the raw sample count N, stream length is `16 * N`, epsilon is 0.
-- Anchor count (decision A18): the number of knots in the stream that were produced by an anchor flush (section 4). It is at most the knot count, and 0 for the raw algorithm. Only the count travels, not which knots are anchors. The backend stores it in `batch_series.anchor_count` and writes every transmitted point to `metric_sample` with `kind` 1 (knot). The `kind` values 0 (interpolated) and 2 (anchor) are defined in `ARCHITECTURE.md` section 5 but are not written while the envelope carries only the count.
+- Anchor count (decision A18): the number of knots in the stream that were produced by an anchor flush (section 4). It is at most the knot count, and 0 for the raw algorithm. Only the count travels, not which knots are anchors. The backend stores it in `batch_series.anchor_count`.
+- Sample kind (decision A21): the backend writes every transmitted point to `metric_sample` with `kind` 1 (knot) and every point it reconstructs between two knots with `kind` 0 (interpolated). A raw batch therefore holds only `kind` 1. The value 2 (anchor) is defined in `ARCHITECTURE.md` section 5 but is not written while the envelope carries only the count.
+- Gorilla streams (algorithms 1 to 3): the knot count is the number of points in the stream and is at least 1. Epsilon is 0 for algorithm 3.
+- Sections without knots (decision A20): a series that produced no knot in a flush window has no section in the batch. Its raw sample count moves to the next section of that series, so the raw sample counts of a series add up to its number of samples. A section sealed by the closing flush alone can have a raw sample count of 0. If no series has a knot, no batch is sealed at that flush tick.
 - Batch ID is `Guid.CreateVersion7()`: unique across reinstalls and sortable.
 - A batch is sealed every flush interval (10 to 30 s). An open Swing segment stays in the filter and its knot travels in a later batch. Delay is bounded by `T_max` plus one flush interval.
 - Idle heartbeat (approved): if no batch was sent for `T_max`, the agent seals a batch with series count 0 (37 bytes) at the next flush tick. Anchors normally keep data batches flowing, so this only fires when collectors produce nothing. The backend accepts it and only updates `last_seen_at`. It has no `batch_series` rows, so X queries over `batch_series` exclude it, and `payload_bytes` of such batches is reported separately.
-- Fixed overhead for 5 series: 102 bytes of header and sections, plus up to 80 bytes of first knots. Against level 2 (800 B at 10 s, 2400 B at 30 s) that is up to 22.8 % and 7.6 %. The flush interval is therefore a research parameter.
+- Fixed overhead for a batch that carries all 5 series: 102 bytes of header and sections, plus up to 80 bytes of first knots. Against level 2 (800 B at 10 s, 2400 B at 30 s) that is up to 22.8 % and 7.6 %. The flush interval is therefore a research parameter.
 - Any change to magic, header fields, section layout, or encoding rules needs developer approval and a protocol version bump.
 
 ## 7. S5 Outbox and S6 Transport
@@ -162,7 +170,9 @@ Metric kinds (equal to `telemetry.metric_kind.id`):
 - Gorilla timestamps round trip: D = 0, -63, 64, -64, 65, -255, 256, 257, -2047, 2048, 2049, a one-knot stream, a gap after a restart.
 - Gorilla values round trip: equal values, window reuse, new window, sign change, +0.0 and -0.0, NaN, infinities, leading zeros above 31.
 - Swing and Deadband error bound: constant, step, ramp, sawtooth, seeded noise for several epsilon values, with the filter's own reconstruction method. Include the Deadband counterexample from section 3.
-- Anchor spacing: a 600 s flat signal gives knots exactly 60 s apart, and no two knots are more than 60 s apart on any trace.
+- Anchor spacing: a 600 s flat signal gives knots exactly 60 s apart, and no two knots of a run are more than 60 s apart on any trace, including samples 2 s apart.
+- Gaps and run-start markers: a gap flushes and resets the filter, the next run starts with a repeated knot, the reconstruction has a point at exactly the original timestamps, and any other repeated knot time is rejected.
+- Sections without knots: the series is left out of the batch and its raw sample count arrives with its next section.
 - End to end: agent encode, backend decode, shared reconstruction, then the epsilon check.
 - Envelope: round trip and rejection of bad magic, unknown version, unknown algorithm, truncated section, stream length beyond the body.
 - Randomized inputs use fixed seeds.

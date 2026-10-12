@@ -25,8 +25,8 @@ Priority order if time runs out: phases 1 to 3 are the coursework core (pipeline
 ## Current focus
 
 - Phase: 1
-- Next task: 1.2 verification, then 1.3 (`BitWriter`, `BitReader`), 1.4, 1.5
-- Blockers: verifying 1.2 and the compose run of 1.10 and 1.13 need developer-created credentials (`.env`, `.env.example`, user-secrets connection string)
+- Next task: 1.14 (primary analysis in `research/`). It is the only open task of phase 1
+- Blockers: none
 
 ## Phase overview
 
@@ -51,17 +51,17 @@ Tasks:
 
 - [x] 1.1 Clean the scaffold: remove `Class1.cs` and `UnitTest1.cs`, create the `Monitoring.Shared` folders from `ARCHITECTURE.md` section 10.
 - [x] 1.2 `docker-compose.yml` with the `db` service (TimescaleDB, pinned tag, health check, volume) and `.env.example`.
-- [ ] 1.3 Shared: `MetricPoint`, `MetricKind`, `BitWriter`, `BitReader` with round-trip tests.
-- [ ] 1.4 Shared: Gorilla encoder state, encoder, decoder with the boundary tests from `TELEMETRY_PIPELINE.md` section 9.
-- [ ] 1.5 Shared: `ILossyFilter`, `SwingFilter`, `DeadbandFilter`, `PassThroughFilter`, `AnchorPolicy`, `SignalReconstructor`, with error-bound tests (Y_max <= epsilon) including anchors and the Deadband counterexample.
+- [x] 1.3 Shared: `MetricPoint`, `MetricKind`, `BitWriter`, `BitReader` with round-trip tests.
+- [x] 1.4 Shared: Gorilla encoder state, encoder, decoder with the boundary tests from `TELEMETRY_PIPELINE.md` section 9.
+- [x] 1.5 Shared: `ILossyFilter`, `SwingFilter`, `DeadbandFilter`, `PassThroughFilter`, `AnchorPolicy`, `SignalReconstructor`, with error-bound tests (Y_max <= epsilon) including anchors and the Deadband counterexample.
 - [x] 1.6 Shared: `AlgorithmId`, `BatchHeader`, `SeriesSection`, `BatchEnvelope` (write and parse) with round-trip and rejection tests. Include the raw-binary algorithm for the baseline endpoint and batches with zero series sections (idle heartbeat, decision A12).
 - [x] 1.7 Backend: `MonitoringDbContext`, entities, and migrations for the `telemetry` schema and the minimal `app.host`, hypertable and compression via raw SQL, lookup seed (`metric_kind`, `codec_algorithm`). Verify on a clean database.
-- [ ] 1.8 Backend: ingest service and the optimized endpoint `POST /api/agent/batches`: validate, decode, reconstruct by algorithm ID, store samples and per-series counters, idempotent by batch ID, one transaction. A batch with zero series is accepted and only updates `host.last_seen_at`.
+- [x] 1.8 Backend: ingest service and the optimized endpoint `POST /api/agent/batches`: validate, decode, reconstruct by algorithm ID, store samples and per-series counters, idempotent by batch ID, one transaction. A batch with zero series is accepted and only updates `host.last_seen_at`.
 - [x] 1.9 Backend: baseline endpoint `POST /api/agent/batches/raw`: the same envelope with the raw-binary algorithm (16 bytes per point, no filter, no Gorilla), the same storage path and counters, so X is measured between two real endpoints.
-- [ ] 1.10 Mock data: deterministic generator of CPU, RAM, disk, and network traces (fixed seeds, steps, noise, plateaus, gaps) and the feeder from decision A8. It sends the same trace to both endpoints as two dev hosts (raw and optimized) and exports the original trace to `research/` for the error calculation.
+- [x] 1.10 Mock data: deterministic generator of CPU, RAM, disk, and network traces (fixed seeds, steps, noise, plateaus, gaps) and the feeder from decision A8. It sends the same trace to both endpoints as two dev hosts (raw and optimized) and exports the original trace to `research/` for the error calculation.
 - [x] 1.11 Dev host seeding, no authentication. Mark `TODO(phase 2)`.
-- [ ] 1.12 Backend tests: valid batch on both endpoints, invalid payload, truncated stream, unknown algorithm, duplicate batch ID, host mismatch, zero-series batch, raw and optimized reconstruction equal within epsilon.
-- [ ] 1.13 Verification run: build, all tests, feed the mock trace, check row counts, `payload_bytes`, and counters in the database.
+- [x] 1.12 Backend tests: valid batch on both endpoints, invalid payload, truncated stream, unknown algorithm, duplicate batch ID, host mismatch, zero-series batch, raw and optimized reconstruction equal within epsilon.
+- [x] 1.13 Verification run: build, all tests, feed the mock trace, check row counts, `payload_bytes`, and counters in the database.
 - [ ] 1.14 Primary analysis (outside the application, in `research/`): SQL for X per metric kind from `payload_bytes` and from streams only, Python notebook for Y_max, Y_norm, MAE, RMSE against the exported original traces, sweep over epsilon and filter (Swing, Deadband, none), flush interval comparison (10, 20, 30 s), plots, and a short written summary in the Results log.
 
 Exit criteria:
@@ -210,6 +210,10 @@ Exit criteria:
 | A16 | The database port is not published by `docker-compose.yml`. `docker-compose.dev.yml` publishes `127.0.0.1:5432` for the host-run backend and DataGrip | 2026-10-11 |
 | A17 | Protocol v1 numeric IDs: algorithm raw 0, swing 1, deadband 2, gorilla 3. Metric kinds 1 to 5 (cpu.usage, mem.used, disk.used, net.rx, net.tx). Raw stream layout and UUID byte order in `TELEMETRY_PIPELINE.md` section 6 | 2026-10-11 |
 | A18 | The series section carries `anchor count` (uint16), so the section grows from 11 to 13 bytes and `batch_series.anchor_count` is filled from the envelope. Protocol version stays 1 because no v1 batch has left the development environment. Per-point anchor flags are not transmitted | 2026-10-12 |
+| A19 | Run-start marker: the first knot of every run (pipeline start, first sample after a gap of more than 2 s) is written to the stream twice. The backend does not join it to the knot before it, and it never joins knots more than `T_max` apart. The envelope layout is unchanged and the protocol version stays 1. Detail in `TELEMETRY_PIPELINE.md` section 3 | 2026-10-12 |
+| A20 | A series without a knot in a flush window has no section in the batch. Its raw sample count moves to its next section. No batch is sealed when no series has a knot | 2026-10-12 |
+| A21 | `metric_sample.kind` is 1 for transmitted knots and 0 for the points reconstructed between them. 2 (anchor) is not written | 2026-10-12 |
+| A22 | Protocol v1 stream details fixed by the first implementation: bits most significant first, zero padding, offset-binary delta-of-delta payloads with a 32-bit two's complement wide class, the filter works with the float32 epsilon of the envelope, and `anchor count` counts only `T_max` flushes. Detail in `TELEMETRY_PIPELINE.md` sections 3 to 6 | 2026-10-12 |
 
 ## Temporary shortcuts
 
@@ -247,3 +251,10 @@ One line per verified task: date, task ID, evidence (test names, command, or que
 | 2026-10-11 | 1.12 (partial) | Raw endpoint cases covered. Optimized endpoint and the reconstruction comparison wait for 1.8 |
 | 2026-10-11 | 1.2 (not verified) | `docker-compose.yml` and `docker-compose.dev.yml` written. `.env.example` and the compose run wait for developer-created credentials |
 | 2026-10-11 | all above | `dotnet test tests/Monitoring.Tests.Unit`: 104 passed, 0 failed, 0 skipped |
+| 2026-10-12 | 1.3 | `BitWriterReaderTests`: widths 1 to 64 at every bit offset, mixed widths across byte and word boundaries, append at a bit position, full buffer, read past the end |
+| 2026-10-12 | 1.4 | `GorillaTimestampTests` (every prefix boundary with its bit length, restart gap, delta-of-delta beyond 32 bits), `GorillaValueTests` (window reuse and new window, leading zeros above 31, signed zero, NaN, infinities), `GorillaStreamTests` (seeded round trips, truncation at every length, trailing byte, wrong knot count, full buffer) |
+| 2026-10-12 | 1.5 | `FilterErrorBoundTests` (Swing, Deadband, pass-through over 10 traces and 7 epsilon values, Y_max within epsilon), `SwingFilterTests`, `DeadbandFilterTests` (counterexample 10, 10, 10, 10, 20), `AnchorPolicyTests`, `SignalReconstructorTests`, `SeriesPipelineTests` (knots exactly 60 s apart on a flat trace, never more than `T_max` apart, gaps, run-start markers) |
+| 2026-10-12 | 1.8 | `OptimizedIngestEndpointTests`: Swing, Deadband, and pass-through batches with kinds 0 and 1 and counters, join to the stored last knot, run-start marker, knots beyond `T_max`, duplicate, zero series, unknown and archived host, 22 invalid payload cases, rollback, 415, 413, 405 |
+| 2026-10-12 | 1.10 | `SeriesPipelineTests.MockTrace_IsReconstructedWithinEpsilon_AtExactlyTheOriginalTimestamps`, `BatchAssemblerTests`, `MockFeedEndToEndTests.OptimizedFeed_StoresTheRawSignalWithinEpsilon_AtTheSameTimestamps` for the three algorithms |
+| 2026-10-12 | 1.12 | Both endpoints covered as listed. Host ID mismatch between the envelope and the token cannot exist before agent authentication, so it stays with task 2.11. Phase 1 covers the unknown and the archived host |
+| 2026-10-12 | 1.2, 1.13 | Compose `db` healthy with `docker-compose.dev.yml`. `dotnet build server-monitoring.sln`: 0 warnings. `dotnet test`: 791 passed, 0 failed, 0 skipped. `mock-feed` (seed 42, 3600 s, 30 s flush, Swing, default development epsilon) against the host-run backend: 120 batches and 17897 raw points on each dev host, `payload_bytes` 298592 raw and 52989 optimized, `sum(raw_point_count)` equal per metric, stored timestamps identical on both hosts, largest stored difference per metric below its epsilon |
