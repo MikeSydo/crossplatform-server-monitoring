@@ -25,14 +25,14 @@ Priority order if time runs out: phases 1 to 3 are the coursework core (pipeline
 ## Current focus
 
 - Phase: 1
-- Next task: 1.1
-- Blockers: none
+- Next task: 1.2 verification, then 1.3 (`BitWriter`, `BitReader`), 1.4, 1.5
+- Blockers: verifying 1.2 and the compose run of 1.10 and 1.13 need developer-created credentials (`.env`, `.env.example`, user-secrets connection string)
 
 ## Phase overview
 
 | Phase | Name | Status | Gate to next phase |
 |---|---|---|---|
-| 1 | Minimal backend, mock data, two ingest variants, primary analysis | not started | Tests pass, both endpoints store correct data, primary analysis recorded |
+| 1 | Minimal backend, mock data, two ingest variants, primary analysis | in progress | Tests pass, both endpoints store correct data, primary analysis recorded |
 | 2 | Agent and agent authentication | not started | Real agent enrolls, sends batches, data stored correctly |
 | 3 | Secondary analysis on real agent data | not started | Final demo numbers recorded |
 | 4 | Minimal frontend without user authentication | not started | Host list and charts work against real data |
@@ -43,23 +43,23 @@ Priority order if time runs out: phases 1 to 3 are the coursework core (pipeline
 
 ## Phase 1. Minimal backend, mock data, two ingest variants, primary analysis
 
-Status: not started
+Status: in progress
 
 Purpose: prove the pipeline and the storage with deterministic mock data before any real agent exists. If phases 2 to 4 run out of time, the primary analysis alone must be enough to present the research result.
 
 Tasks:
 
-- [ ] 1.1 Clean the scaffold: remove `Class1.cs` and `UnitTest1.cs`, create the `Monitoring.Shared` folders from `ARCHITECTURE.md` section 10.
-- [ ] 1.2 `docker-compose.yml` with the `db` service (TimescaleDB, pinned tag, health check, volume) and `.env.example`.
+- [x] 1.1 Clean the scaffold: remove `Class1.cs` and `UnitTest1.cs`, create the `Monitoring.Shared` folders from `ARCHITECTURE.md` section 10.
+- [x] 1.2 `docker-compose.yml` with the `db` service (TimescaleDB, pinned tag, health check, volume) and `.env.example`.
 - [ ] 1.3 Shared: `MetricPoint`, `MetricKind`, `BitWriter`, `BitReader` with round-trip tests.
 - [ ] 1.4 Shared: Gorilla encoder state, encoder, decoder with the boundary tests from `TELEMETRY_PIPELINE.md` section 9.
 - [ ] 1.5 Shared: `ILossyFilter`, `SwingFilter`, `DeadbandFilter`, `PassThroughFilter`, `AnchorPolicy`, `SignalReconstructor`, with error-bound tests (Y_max <= epsilon) including anchors and the Deadband counterexample.
-- [ ] 1.6 Shared: `AlgorithmId`, `BatchHeader`, `SeriesSection`, `BatchEnvelope` (write and parse) with round-trip and rejection tests. Include the raw-binary algorithm for the baseline endpoint and batches with zero series sections (idle heartbeat, decision A12).
-- [ ] 1.7 Backend: `MonitoringDbContext`, entities, and migrations for the `telemetry` schema and the minimal `app.host`, hypertable and compression via raw SQL, lookup seed (`metric_kind`, `codec_algorithm`). Verify on a clean database.
+- [x] 1.6 Shared: `AlgorithmId`, `BatchHeader`, `SeriesSection`, `BatchEnvelope` (write and parse) with round-trip and rejection tests. Include the raw-binary algorithm for the baseline endpoint and batches with zero series sections (idle heartbeat, decision A12).
+- [x] 1.7 Backend: `MonitoringDbContext`, entities, and migrations for the `telemetry` schema and the minimal `app.host`, hypertable and compression via raw SQL, lookup seed (`metric_kind`, `codec_algorithm`). Verify on a clean database.
 - [ ] 1.8 Backend: ingest service and the optimized endpoint `POST /api/agent/batches`: validate, decode, reconstruct by algorithm ID, store samples and per-series counters, idempotent by batch ID, one transaction. A batch with zero series is accepted and only updates `host.last_seen_at`.
-- [ ] 1.9 Backend: baseline endpoint `POST /api/agent/batches/raw`: the same envelope with the raw-binary algorithm (16 bytes per point, no filter, no Gorilla), the same storage path and counters, so X is measured between two real endpoints.
+- [x] 1.9 Backend: baseline endpoint `POST /api/agent/batches/raw`: the same envelope with the raw-binary algorithm (16 bytes per point, no filter, no Gorilla), the same storage path and counters, so X is measured between two real endpoints.
 - [ ] 1.10 Mock data: deterministic generator of CPU, RAM, disk, and network traces (fixed seeds, steps, noise, plateaus, gaps) and the feeder from decision A8. It sends the same trace to both endpoints as two dev hosts (raw and optimized) and exports the original trace to `research/` for the error calculation.
-- [ ] 1.11 Dev host seeding, no authentication. Mark `TODO(phase 2)`.
+- [x] 1.11 Dev host seeding, no authentication. Mark `TODO(phase 2)`.
 - [ ] 1.12 Backend tests: valid batch on both endpoints, invalid payload, truncated stream, unknown algorithm, duplicate batch ID, host mismatch, zero-series batch, raw and optimized reconstruction equal within epsilon.
 - [ ] 1.13 Verification run: build, all tests, feed the mock trace, check row counts, `payload_bytes`, and counters in the database.
 - [ ] 1.14 Primary analysis (outside the application, in `research/`): SQL for X per metric kind from `payload_bytes` and from streams only, Python notebook for Y_max, Y_norm, MAE, RMSE against the exported original traces, sweep over epsilon and filter (Swing, Deadband, none), flush interval comparison (10, 20, 30 s), plots, and a short written summary in the Results log.
@@ -205,6 +205,9 @@ Exit criteria:
 | A10 | Agent is distributed through GitHub Releases with install scripts for Linux and Windows. winget and Scoop only if time remains. The server is published as a container image | 2026-10-10 |
 | A11 | The baseline endpoint uses the same envelope as the optimized one with the raw-binary algorithm ID, so both are measured with identical framing. Level 2 by formula (16 bytes times N) stays available from `raw_point_count` | 2026-10-10 |
 | A12 | Heartbeat: an empty batch (header only, zero series, 37 bytes) is sent only when no batch was sent for `T_max`. In normal operation anchors already produce data batches, so it covers a live agent whose collectors produce nothing. Host status is Online if any batch arrived within `T_max` + 2 flush intervals | 2026-10-10 |
+| A15 | Backend tests use `Testcontainers.PostgreSql` (a TimescaleDB container per test run), only in `Monitoring.Tests.Unit` | 2026-10-11 |
+| A16 | The database port is not published by `docker-compose.yml`. `docker-compose.dev.yml` publishes `127.0.0.1:5432` for the host-run backend and DataGrip | 2026-10-11 |
+| A17 | Protocol v1 numeric IDs: algorithm raw 0, swing 1, deadband 2, gorilla 3. Metric kinds 1 to 5 (cpu.usage, mem.used, disk.used, net.rx, net.tx). Raw stream layout and UUID byte order in `TELEMETRY_PIPELINE.md` section 6 | 2026-10-11 |
 
 ## Temporary shortcuts
 
@@ -231,4 +234,13 @@ One line per verified task: date, task ID, evidence (test names, command, or que
 
 | Date | Task | Evidence |
 |---|---|---|
-| | | |
+| 2026-10-11 | 1.1 | `Class1.cs` and `UnitTest1.cs` removed, `dotnet build server-monitoring.sln` gives 0 warnings. Shared folders `Metrics`, `Protocol`, `Contracts` exist, the others appear with their features (`ARCHITECTURE.md` section 10) |
+| 2026-10-11 | 1.6 | `dotnet test`: `BatchEnvelopeTests`, `RawPointCodecTests` (round trip for 0, 1, 5 series, bad magic, version, algorithm, truncated header and section, stream beyond body, trailing bytes) |
+| 2026-10-11 | 1.7 | `SchemaTests` on a clean `timescale/timescaledb:2.22.1-pg17` container: both migrations apply, 1-day hypertable, compression segmented by `series_id`, 7-day policy, lookup seeds, all 7 foreign keys RESTRICT |
+| 2026-10-11 | 1.9 | `RawIngestEndpointTests`: valid batch and counters, duplicate, zero series, unknown and archived host, 15 invalid payload cases, non-monotonic rollback, 415, 413, 405 |
+| 2026-10-11 | 1.11 | `MockFeedEndToEndTests.DevHosts_AreSeededInDevelopment` |
+| 2026-10-11 | 1.3 (partial) | `MetricPoint` is 16 bytes, `MetricKind` done. `BitWriter` and `BitReader` not started |
+| 2026-10-11 | 1.10 (partial) | `MockTraceGeneratorTests`, `MockFeedEndToEndTests` (trace stored point for point, CSV round trip). Not yet run against the compose database. The optimized feed waits for 1.5 and 1.8 |
+| 2026-10-11 | 1.12 (partial) | Raw endpoint cases covered. Optimized endpoint and the reconstruction comparison wait for 1.8 |
+| 2026-10-11 | 1.2 (not verified) | `docker-compose.yml` and `docker-compose.dev.yml` written. `.env.example` and the compose run wait for developer-created credentials |
+| 2026-10-11 | all above | `dotnet test tests/Monitoring.Tests.Unit`: 104 passed, 0 failed, 0 skipped |

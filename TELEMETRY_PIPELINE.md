@@ -113,6 +113,27 @@ Series section, 11 bytes plus stream, repeated `series count` times:
 | stream length in bytes | 2 |
 | Gorilla stream, padded to a byte | stream length |
 
+Algorithm IDs (equal to `telemetry.codec_algorithm.id`):
+
+| ID | Code | Reconstruction | Stream content |
+|---|---|---|---|
+| 0 | `raw` | none (points are stored as sent) | N points of 16 bytes, baseline endpoint |
+| 1 | `swing` | linear | Gorilla |
+| 2 | `deadband` | step-hold | Gorilla |
+| 3 | `gorilla` | linear | Gorilla without a lossy filter (pass-through, Y = 0) |
+
+Metric kinds (equal to `telemetry.metric_kind.id`):
+
+| ID | Code | Unit |
+|---|---|---|
+| 1 | `cpu.usage` | percent |
+| 2 | `mem.used` | percent |
+| 3 | `disk.used` | percent |
+| 4 | `net.rx` | bytes per second |
+| 5 | `net.tx` | bytes per second |
+
+- UUIDs (host ID, batch ID) are written in RFC 4122 byte order, so the bytes match the text form and the PostgreSQL `uuid` type.
+- Raw stream (algorithm 0): N points, each a little-endian `int64` Unix seconds followed by a little-endian `float64`. Knot count equals the raw sample count N, stream length is `16 * N`, epsilon is 0.
 - Batch ID is `Guid.CreateVersion7()`: unique across reinstalls and sortable.
 - A batch is sealed every flush interval (10 to 30 s). An open Swing segment stays in the filter and its knot travels in a later batch. Delay is bounded by `T_max` plus one flush interval.
 - Idle heartbeat (approved): if no batch was sent for `T_max`, the agent seals a batch with series count 0 (37 bytes) at the next flush tick. Anchors normally keep data batches flowing, so this only fires when collectors produce nothing. The backend accepts it and only updates `last_seen_at`. It has no `batch_series` rows, so X queries over `batch_series` exclude it, and `payload_bytes` of such batches is reported separately.

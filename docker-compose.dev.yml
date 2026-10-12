@@ -1,0 +1,5 @@
+# Development only: publishes the database on loopback for the host-run backend and DataGrip.
+services:
+  db:
+    ports:
+      - "127.0.0.1:5432:5432"
