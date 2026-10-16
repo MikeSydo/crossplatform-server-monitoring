@@ -16,7 +16,7 @@ public static class BatchAssembler
         var length = ProtocolConstants.HeaderSize;
         foreach (var t in pipelines)
         {
-            if (t.HasKnots) continue;
+            if (!t.HasKnots) continue;
             count++;
             length += ProtocolConstants.SeriesSectionSize + t.Stream.Length;
         }
