@@ -1,0 +1,234 @@
+# End-to-end test on fresh GitHub-hosted runners (task 2.12). Every run creates its environment
+# (database, backend, agent) on the runner and the runner is destroyed afterwards.
+#
+# - linux:   unit and backend tests, the mock analytics sweep with report.py, and the Ubuntu agent
+#            from docker-compose.test.yml for AGENT_MINUTES, checked against its own trace.
+# - windows: agent unit tests on Windows, then PostgreSQL 17 + TimescaleDB 2.22.1 and the backend
+#            installed natively on the runner (it cannot run Linux containers), and the Windows agent
+#            with real PDH collectors for AGENT_MINUTES, checked the same way.
+#
+# Results, traces, and logs are uploaded as artifacts. Runs on demand, on a push to dev, or for a
+# pull request labeled e2e, because Windows minutes count double against the private repository quota.
+name: e2e
+
+on:
+  workflow_dispatch:
+    inputs:
+      agent_minutes:
+        description: Minutes each real agent runs
+        default: "12"
+      sweep:
+        description: Mock sweep size (full = 99 runs, quick = 3 runs)
+        type: choice
+        options: [full, quick]
+        default: full
+  push:
+    branches: [dev]
+  pull_request:
+    types: [labeled, synchronize]
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  AGENT_MINUTES: ${{ inputs.agent_minutes || '12' }}
+  # Full sweep on demand and on dev, a quick one for pull requests.
+  SWEEP: ${{ inputs.sweep || (github.event_name == 'pull_request' && 'quick' || 'full') }}
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  linux:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'e2e')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      COMPOSE: docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.test.yml
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build
+        run: dotnet build server-monitoring.sln -c Release -warnaserror
+
+      - name: Unit and backend tests
+        run: dotnet test tests/Monitoring.Tests.Unit -c Release --no-build --logger "trx;LogFileName=linux.trx" --results-directory test-results
+
+      - name: Analytics tests
+        run: |
+          pip install -r analytics/requirements.txt
+          python -m unittest discover -s analytics/tests
+
+      - name: Create the throwaway database credentials
+        run: |
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          printf 'POSTGRES_DB=monitoring\nPOSTGRES_USER=monitoring\nPOSTGRES_PASSWORD=%s\n' "$password" > .env
+          echo "ANALYTICS_DB_URL=postgresql+psycopg2://monitoring:$password@127.0.0.1:5432/monitoring" >> "$GITHUB_ENV"
+
+      - name: Start database, backend, and Ubuntu agent
+        run: |
+          $COMPOSE up --build -d
+          echo "AGENT_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+          until [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:5103/api/agent/batches)" = "401" ]; do sleep 2; done
+
+      - name: Mock sweep
+        run: |
+          if [ "$SWEEP" = "quick" ]; then
+            python analytics/run_sweep.py --server http://localhost:5103 --seeds 42 --flush 30 --percents 1
+          else
+            python analytics/run_sweep.py --server http://localhost:5103
+          fi
+
+      - name: Analytics report
+        run: python analytics/report.py
+
+      - name: Let the Ubuntu agent run for the configured time
+        run: |
+          remaining=$(( AGENT_MINUTES * 60 - ($(date +%s) - AGENT_STARTED) ))
+          if [ "$remaining" -gt 0 ]; then sleep "$remaining"; fi
+
+      - name: Check the Ubuntu agent against its trace
+        run: |
+          mkdir -p e2e
+          trace=$($COMPOSE exec -T agent-ubuntu sh -c 'ls -t /var/lib/monitoring-agent/traces/*.csv | head -1')
+          $COMPOSE cp "agent-ubuntu:$trace" e2e/ubuntu-trace.csv
+          for query in samples epsilons; do
+            $COMPOSE exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" --csv -v host=test-ubuntu -f -' \
+              < tests/e2e/agent_$query.sql > e2e/ubuntu-$query.csv
+          done
+          python tests/e2e/compare_agent_trace.py e2e/ubuntu-trace.csv e2e/ubuntu-samples.csv e2e/ubuntu-epsilons.csv \
+            --min-covered $(( AGENT_MINUTES * 60 / 2 ))
+
+      - name: No token in the logs
+        run: |
+          $COMPOSE logs --no-color > e2e/linux-compose.log 2>&1
+          if grep -q "mst_" e2e/linux-compose.log; then echo "An agent token appears in the logs."; exit 1; fi
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-linux
+          path: |
+            e2e/
+            test-results/
+            analytics/results/
+          if-no-files-found: ignore
+
+      - name: Tear down
+        if: always()
+        run: $COMPOSE down -v
+
+  windows:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'e2e')
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      # The runner image ships PostgreSQL 17 with these documented local credentials.
+      PGUSER: postgres
+      PGPASSWORD: root
+      BACKEND_URL: http://127.0.0.1:5103
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build
+        run: dotnet build server-monitoring.sln -c Release -warnaserror
+
+      - name: Agent unit tests on Windows
+        # Backend tests need Linux containers (Testcontainers) and run in the linux job.
+        run: dotnet test tests/Monitoring.Tests.Unit -c Release --no-build --filter "FullyQualifiedName!~Monitoring.Tests.Unit.Backend" --logger "trx;LogFileName=windows.trx" --results-directory test-results
+
+      - name: Install TimescaleDB 2.22.1 into the runner's PostgreSQL 17
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download 2.22.1 --repo timescale/timescaledb --pattern 'timescaledb-postgresql-17-windows-amd64.zip' --dir $env:RUNNER_TEMP
+          Expand-Archive "$env:RUNNER_TEMP\timescaledb-postgresql-17-windows-amd64.zip" "$env:RUNNER_TEMP\timescaledb"
+          Get-ChildItem "$env:RUNNER_TEMP\timescaledb" -Recurse -Filter *.dll | Copy-Item -Destination "$env:PGROOT\lib"
+          Get-ChildItem "$env:RUNNER_TEMP\timescaledb" -Recurse -Include *.control, *.sql | Copy-Item -Destination "$env:PGROOT\share\extension"
+          Add-Content "$env:PGDATA\postgresql.conf" "`nshared_preload_libraries = 'timescaledb'`ntimescaledb.telemetry_level = off"
+          Set-Service postgresql-x64-17 -StartupType Manual
+          Start-Service postgresql-x64-17
+          & "$env:PGBIN\psql" -h 127.0.0.1 -c "CREATE DATABASE monitoring"
+          & "$env:PGBIN\psql" -h 127.0.0.1 -d monitoring -c "CREATE EXTENSION IF NOT EXISTS timescaledb" -c "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'"
+
+      - name: Run the backend and the Windows agent
+        # One step: the runner ends every process a step started when that step finishes.
+        run: |
+          New-Item -ItemType Directory -Force e2e | Out-Null
+          $env:ASPNETCORE_ENVIRONMENT = 'Development'
+          $env:ASPNETCORE_URLS = $env:BACKEND_URL
+          $env:ConnectionStrings__Default = "Host=127.0.0.1;Database=monitoring;Username=$env:PGUSER;Password=$env:PGPASSWORD"
+          $bin = Resolve-Path src/Monitoring.Backend/bin/Release/net10.0
+          $backend = Start-Process dotnet -ArgumentList "$bin\Monitoring.Backend.dll" -WorkingDirectory $bin -PassThru `
+            -RedirectStandardOutput e2e/windows-backend.log -RedirectStandardError e2e/windows-backend.err.log
+          $ready = $false
+          for ($i = 0; $i -lt 60 -and -not $ready; $i++) {
+            try {
+              $response = Invoke-WebRequest -Method Post "$env:BACKEND_URL/api/agent/batches" -SkipHttpErrorCheck
+              $ready = $response.StatusCode -eq 401
+            } catch { }
+            if (-not $ready) { Start-Sleep 2 }
+          }
+          if (-not $ready) {
+            Get-Content e2e/windows-backend.log, e2e/windows-backend.err.log
+            throw "The backend did not start."
+          }
+
+          $state = Join-Path $env:RUNNER_TEMP 'agent-state'
+          $env:Agent__StateDirectory = $state
+          $env:Agent__TraceDirectory = Join-Path $state 'traces'
+          $agent = Resolve-Path src/Monitoring.Agent/bin/Release/net10.0/Monitoring.Agent.exe
+          $code = (Invoke-RestMethod -Method Post "$env:BACKEND_URL/api/hosts" -ContentType 'application/json' -Body '{"displayName":"ci-windows"}').enrollmentCode
+          Write-Host "::add-mask::$code"
+          & $agent enroll --server $env:BACKEND_URL --code $code
+          if ($LASTEXITCODE -ne 0) { throw "Enrollment failed." }
+          Remove-Variable code
+          $process = Start-Process $agent -ArgumentList run -PassThru `
+            -RedirectStandardOutput e2e/windows-agent.log -RedirectStandardError e2e/windows-agent.err.log
+          Start-Sleep -Seconds ([int]$env:AGENT_MINUTES * 60)
+          Stop-Process -Id $process.Id
+          Stop-Process -Id $backend.Id
+          Copy-Item (Get-ChildItem (Join-Path $env:Agent__TraceDirectory '*.csv') | Sort-Object LastWriteTime | Select-Object -Last 1) e2e/windows-trace.csv
+
+      - name: Check the Windows agent against its trace
+        run: |
+          foreach ($query in 'samples', 'epsilons') {
+            & "$env:PGBIN\psql" -h 127.0.0.1 -d monitoring --csv -v host=ci-windows -f "tests/e2e/agent_$query.sql" -o "e2e/windows-$query.csv"
+          }
+          python tests/e2e/compare_agent_trace.py e2e/windows-trace.csv e2e/windows-samples.csv e2e/windows-epsilons.csv --min-covered ([int]$env:AGENT_MINUTES * 30)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: No token in the logs
+        run: |
+          if (Select-String -Path e2e/*.log -Pattern 'mst_' -Quiet) { throw "An agent token appears in the logs." }
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-windows
+          path: |
+            e2e/
+            test-results/
+          if-no-files-found: ignore

@@ -9,7 +9,7 @@ public class SchemaTests(BackendFixture backend)
     {
         var applied = await backend.ScalarAsync<long>("SELECT count(*) FROM app.__ef_migrations_history");
 
-        Assert.Equal(2, applied);
+        Assert.Equal(3, applied);
         Assert.Equal(0, await backend.ScalarAsync<long>(
             "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'"));
     }
@@ -90,7 +90,7 @@ public class SchemaTests(BackendFixture backend)
             """);
 
         Assert.Equal(0, nonRestrict);
-        Assert.Equal(7, total);
+        Assert.Equal(9, total);
     }
 
     [Fact]

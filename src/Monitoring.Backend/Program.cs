@@ -1,6 +1,9 @@
+using System.Threading.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Monitoring.Backend.Auth;
 using Monitoring.Backend.Data;
 using Monitoring.Backend.Endpoints;
+using Monitoring.Backend.Enrollment;
 using Monitoring.Backend.Hosts;
 using Monitoring.Backend.Ingest;
 using Npgsql;
@@ -17,6 +20,20 @@ builder.Services.AddDbContext<MonitoringDbContext>((sp, options) =>
     options.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>(), MonitoringDbContext.ConfigureNpgsql));
 builder.Services.AddSingleton<SampleWriter>();
 builder.Services.AddScoped<IngestService>();
+builder.Services.AddScoped<EnrollmentService>();
+builder.Services.AddScoped<HostService>();
+
+builder.Services.AddMonitoringAuth();
+
+// Enroll rate limit per client IP (ARCHITECTURE.md section 2).
+var enrollPermits = builder.Configuration.GetValue("Enrollment:RateLimitPerMinute", 10);
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy(AgentEndpoints.EnrollRateLimit, context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = enrollPermits, Window = TimeSpan.FromMinutes(1) }));
+});
 
 var app = builder.Build();
 
@@ -24,12 +41,6 @@ await using (var scope = app.Services.CreateAsyncScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<MonitoringDbContext>();
     await db.Database.MigrateAsync();
-
-    // TODO(phase 2): remove the dev host seeding together with the open ingest endpoints.
-    if (app.Environment.IsDevelopment())
-    {
-        await DevHostSeeder.SeedAsync(db, scope.ServiceProvider.GetRequiredService<TimeProvider>());
-    }
 }
 
 if (app.Environment.IsDevelopment())
@@ -39,7 +50,15 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
+
 app.MapAgentEndpoints();
+if (app.Environment.IsDevelopment())
+{
+    app.MapDevelopmentHostEndpoints();
+}
 
 app.Run();
 

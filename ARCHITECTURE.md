@@ -40,7 +40,7 @@ Two channels, two authentication schemes. Endpoint groups name their scheme expl
 | Sent as | Cookie, plus `X-XSRF-TOKEN` on POST, PATCH, DELETE | `Authorization: Bearer mst_...` |
 | Claims | `sub`, `role`, `stamp` | `host_id`, `credential_id` |
 | Revocation | Logout. Disabling a user or resetting a password rotates `security_stamp`, cookie re-validated every 5 min | Admin sets `revoked_at`, token cache entry evicted, next batch returns 401 |
-| Abuse limits | Login rate limit per IP and per username | Enroll rate limit per IP, batch body limit 1 MiB |
+| Abuse limits | Login rate limit per IP and per username | Enroll rate limit per IP (10 per minute, `Enrollment:RateLimitPerMinute`), batch body limit 1 MiB |
 
 Decisions:
 - The agent token is opaque, not a JWT. The backend is one process next to its database, so validation is an indexed hash lookup (cached 60 s) and revocation is immediate. If stateless validation is ever needed, add an exchange endpoint for a short-lived JWT without changing the agent otherwise.
@@ -68,6 +68,8 @@ Policies are attached to endpoint groups, so a new endpoint inherits its group r
 | `POST /api/agent/batches/raw` | Baseline telemetry: same envelope, raw-binary algorithm (decision A11) | | own host only | | |
 | `GET /healthz` | Container health | yes | | | |
 
+Until task 5.3, `POST /api/hosts`, `POST /api/hosts/{id}/enrollment-codes`, and `POST /api/hosts/{id}/revoke` are mapped anonymously and only in the Development environment (decisions A9 and A25 in `GOAL.md`).
+
 ## 4. Flows
 
 ### 4.1 User sign-in and a role-checked request
@@ -82,7 +84,7 @@ Policies are attached to endpoint groups, so a new endpoint inherits its group r
 1. Admin creates a host in the UI. The backend inserts `host` (status `Pending`) and `enrollment_code` (hash, expiry now + 30 min) and returns the plain code once.
 2. UI shows the command `agent enroll --server <URL> --code <CODE>`. The Admin runs it on the target host.
 3. Agent posts the code to `POST /api/agent/enroll` with hostname, OS, and agent version.
-4. Backend locks the code row (`FOR UPDATE`). If it exists, is unused, and is not expired, the backend marks it used, creates `agent_credential` with the secret hash, sets the host `Active`, and returns host ID and token. Otherwise it returns 400 `enrollment_code_invalid`.
+4. Backend locks the code row (`FOR UPDATE`). If it exists, is unused, is not expired, and its host is not archived, the backend marks it used, revokes an earlier active credential of the host, creates `agent_credential` with the secret hash, sets the host `Active` with the reported hostname, OS, and agent version, and returns host ID and token with `Cache-Control: no-store`. Otherwise it returns 400 `enrollment_code_invalid`.
 5. Agent stores the token (file mode 0600 on Linux, DPAPI machine scope on Windows) and starts sampling.
 
 One host has at most one active credential (partial unique index).
@@ -90,8 +92,8 @@ One host has at most one active credential (partial unique index).
 ### 4.3 Batch ingest
 
 1. Agent seals a batch every flush interval, writes it to the outbox, and posts it with the bearer token.
-2. Backend resolves the credential (cache, then database), compares the hash, checks `revoked_at`, and checks that the envelope host ID equals the `host_id` claim.
-3. Backend validates magic, version, algorithm, and size.
+2. Backend resolves the credential (cache, then database), compares the hash, and checks `revoked_at`. Any failure returns 401.
+3. Backend validates magic, version, algorithm, and size, then checks that the envelope host ID equals the `host_id` claim. A mismatch returns 403 `host_mismatch` (decision A26).
 4. In one transaction: insert `ingest_batch` with `ON CONFLICT (host_id, batch_uid) DO NOTHING`. Zero rows means a duplicate: commit, return 200, write nothing else.
 5. For a new batch: decode each series stream, join the first knot to the stored last knot of the series, reconstruct the 1 Hz grid, bulk-insert samples, insert `batch_series` counters, update the last knot and `host.last_seen_at`, commit, return 202. Knots are not joined across a run-start marker or when they are more than `T_max` apart (`TELEMETRY_PIPELINE.md` section 3).
 6. Agent deletes the batch from the outbox on 2xx. 400 goes to dead-letter. 401 stops sending until re-enrollment. 429, 5xx, and timeouts retry with exponential backoff and jitter. One batch is in flight at a time, oldest first.
@@ -232,7 +234,7 @@ Design points:
 - Backend settings come from environment variables. Compose provides `ConnectionStrings__Default`, `BOOTSTRAP_ADMIN_USERNAME`, `BOOTSTRAP_ADMIN_PASSWORD`. A backend run on the host (development) takes `ConnectionStrings:Default` from `dotnet user-secrets`, never from `appsettings*.json`.
 - The EF Core migration history table is `app.__ef_migrations_history`, so `public` stays empty.
 - ASP.NET Core Data Protection keys are persisted to a volume so restarts keep sessions.
-- Agent settings: server URL, flush interval (10 to 30 s), epsilon per metric, filter choice. Token and outbox live in the agent state directory, never in `appsettings*.json`.
+- Agent settings (`Agent` section): `ServerUrl` (overrides the URL stored at enrollment), `StateDirectory`, `FlushSeconds` (10 to 30), `Filter` (swing, deadband, gorilla), `Epsilon` per metric, `Outbox` (sqlite or memory), `OutboxCapacity`, and the optional `TraceDirectory` for raw trace recording. Token and outbox live in the agent state directory, never in `appsettings*.json`: `credential.json` (mode 0600, directory 0700) on Linux or `credential.dat` (DPAPI, machine scope) on Windows, and `outbox.db`.
 - TLS is required beyond a local demo, because the bearer token and the session cookie are credentials.
 
 ## 7. Deployment
@@ -242,6 +244,8 @@ Design points:
 | `db` | TimescaleDB on PostgreSQL, pinned image tag, port not published, `pg_isready` health check. For development, `docker-compose.dev.yml` publishes `127.0.0.1:5432` (backend on the host, DataGrip) | volume `pgdata` |
 | `backend` | Multi-stage image: Node builds `Monitoring.Web`, .NET SDK publishes `Monitoring.Backend`, ASP.NET runtime serves both. Applies migrations at startup and creates the bootstrap Admin | volume for Data Protection keys |
 | `demo-agent` | Optional Linux agent container, compose profile `demo` | volume for token and outbox |
+| Test stack | `docker-compose.test.yml` over `docker-compose.yml`, project `monitoring-test`: own database, backend in Development, Ubuntu 24.04 agent that enrolls itself on first start (`docker/`) | volumes `pgdata` and `agent-ubuntu-state` of that project |
+| End-to-end CI | `.github/workflows/e2e.yml` on GitHub-hosted `ubuntu-24.04` and `windows-2025` runners, created and destroyed per run (decision A32) | artifacts of the run |
 | Agent on Linux | Self-contained publish, systemd unit, dedicated non-root user | `/var/lib/monitoring-agent` |
 | Agent on Windows | Self-contained publish, Windows Service | `%ProgramData%\MonitoringAgent`, token protected with DPAPI |
 
@@ -281,23 +285,23 @@ src/
     Filters/          ILossyFilter, SwingFilter, DeadbandFilter, PassThroughFilter, AnchorPolicy
     Reconstruction/   SignalReconstructor (linear for Swing, step-hold for Deadband)
     Protocol/         ProtocolConstants, AlgorithmId, BatchHeader, SeriesSection, BatchEnvelopeWriter, BatchEnvelopeReader, EnvelopeError, RawPointCodec
-    Contracts/        HTTP DTOs: Auth, Host, Enrollment, Metric. DevHosts (phase 1 only, removed in task 2.8)
+    Contracts/        HTTP DTOs: Auth, Host, Enrollment, Metric
   Monitoring.Agent/
     Program.cs, Worker.cs, AgentOptions.cs, appsettings*.json   run and enroll modes, 1 Hz loop, flush timer
-    Collectors/       IMetricCollector, CollectorFactory, DiskCollector, Linux/ (collectors and /proc parsers), Windows/ (PDH)
-    Pipeline/         SeriesPipeline, FilterFactory, BatchAssembler
+    Collectors/       IMetricCollector, CollectorFactory, DiskCollector, MetricMath, Linux/ (ProcFile, ProcParsers, collectors), Windows/ (PdhQuery, collectors)
+    Pipeline/         SeriesPipeline, FilterFactory, BatchAssembler, AgentPipeline, TraceRecorder
     Outbox/           IOutbox, SqliteOutbox, InMemoryOutbox
-    Transport/        BatchSender, BackoffPolicy, EnrollmentClient
+    Transport/        BatchSender, BackoffPolicy, OutboxSender, EnrollmentClient
     Mock/             MockTraceGenerator, RawBatchAssembler, TraceExporter, MockFeedCommand (phase 1, decision A8)
-    Credentials/      ICredentialStore, FileCredentialStore (0600), DpapiCredentialStore
+    Credentials/      AgentCredential, ICredentialStore, FileCredentialStore (0600), DpapiCredentialStore
     Cli/              EnrollCommand
   Monitoring.Backend/
     Program.cs        composition root: schemes, policies, routes, migrations
     Endpoints/        Auth, Host, Metric, User, Agent (enroll, batches), Health
-    Auth/             AuthPolicies, AuthExtensions, AgentTokenAuthenticationHandler, AgentTokenCache, TokenFormat, SecretHasher, BootstrapAdminSeeder
+    Auth/             AuthPolicies (scheme and policy registration), AgentTokenAuthenticationHandler, AgentTokenCache, TokenFormat, SecretHasher, BootstrapAdminSeeder
     Enrollment/       EnrollmentService
     Ingest/           IngestService, BatchValidator, SampleWriter, ParsedBatch
-    Hosts/            HostService, HostStatusCalculator, DevHostSeeder (phase 1 only, removed in task 2.8)
+    Hosts/            HostService, HostStatusCalculator
     Metrics/          MetricQueryService
     Users/            UserService
     Data/             MonitoringDbContext, Entities/, Configurations/, Migrations/
@@ -313,4 +317,4 @@ tests/
   Monitoring.Tests.Unit/   Bits, Gorilla, Filters, Reconstruction, Protocol, Agent, Backend
 ```
 
-Root files: `Dockerfile`, `docker-compose.yml`, `docker-compose.dev.yml`, `.env.example`, `research/` (outside git: traces, notebooks, evaluation SQL).
+Root files: `Dockerfile`, `docker-compose.yml`, `docker-compose.dev.yml`, `.env.example`, `analytics/` (analysis scripts and evaluation SQL, task 1.14; the generated `analytics/results/` with traces, tables, and plots stays outside git).

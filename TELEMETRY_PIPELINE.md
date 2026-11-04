@@ -27,8 +27,8 @@ One tick yields one sample per series. Each series (`cpu.usage`, `mem.used`, `di
 
 - `PeriodicTimer` at 1 s. Timestamp is whole Unix seconds of the tick, so regular samples have delta-of-delta 0.
 - Linux: CPU % from deltas of the aggregate `cpu` line in `/proc/stat`. RAM used % is `(MemTotal - MemAvailable) / MemTotal` from `/proc/meminfo`. Network bytes per second from `/proc/net/dev` byte-counter deltas (excluding `lo`) divided by measured elapsed time. Disk used % via `DriveInfo`.
-- Windows: PDH `\Processor(_Total)\% Processor Time`, `\Network Interface(*)\Bytes Received/sec` and `Bytes Sent/sec`. Memory through `GlobalMemoryStatusEx`.
-- Delta-based metrics produce nothing on the first tick. A counter that goes backwards skips one sample. A missed tick is a gap that S1 must see.
+- Windows: PDH `\Processor(_Total)\% Processor Time`, `\Network Interface(*)\Bytes Received/sec` and `Bytes Sent/sec`, added by their English names so localized Windows works. When the legacy Processor object is missing, CPU uses the same counter of `Processor Information`. Memory through `GlobalMemoryStatusEx`.
+- Delta-based metrics produce nothing on the first tick. A counter that goes backwards skips one sample. A missed tick is a gap that S1 must see. A collector that throws yields no sample for that tick, and one that cannot start is left out with a logged error, so the other series keep flowing.
 - Hot path reads into a reused pooled buffer and parses spans. No strings, no LINQ.
 
 ## 3. S1 Lossy filter and reconstruction
@@ -146,15 +146,15 @@ Metric kinds (equal to `telemetry.metric_kind.id`):
 - Sections without knots (decision A20): a series that produced no knot in a flush window has no section in the batch. Its raw sample count moves to the next section of that series, so the raw sample counts of a series add up to its number of samples. A section sealed by the closing flush alone can have a raw sample count of 0. If no series has a knot, no batch is sealed at that flush tick.
 - Batch ID is `Guid.CreateVersion7()`: unique across reinstalls and sortable.
 - A batch is sealed every flush interval (10 to 30 s). An open Swing segment stays in the filter and its knot travels in a later batch. Delay is bounded by `T_max` plus one flush interval.
-- Idle heartbeat (approved): if no batch was sent for `T_max`, the agent seals a batch with series count 0 (37 bytes) at the next flush tick. Anchors normally keep data batches flowing, so this only fires when collectors produce nothing. The backend accepts it and only updates `last_seen_at`. It has no `batch_series` rows, so X queries over `batch_series` exclude it, and `payload_bytes` of such batches is reported separately.
+- Idle heartbeat (approved): if no batch was sealed for `T_max`, the agent seals a batch with series count 0 (37 bytes) at the next flush tick. Sealed batches leave in order, so this is the same as sent once the outbox drains (decision A27). Anchors normally keep data batches flowing, so this only fires when collectors produce nothing. The backend accepts it and only updates `last_seen_at`. It has no `batch_series` rows, so X queries over `batch_series` exclude it, and `payload_bytes` of such batches is reported separately.
 - Fixed overhead for a batch that carries all 5 series: 102 bytes of header and sections, plus up to 80 bytes of first knots. Against level 2 (800 B at 10 s, 2400 B at 30 s) that is up to 22.8 % and 7.6 %. The flush interval is therefore a research parameter.
 - Any change to magic, header fields, section layout, or encoding rules needs developer approval and a protocol version bump.
 
 ## 7. S5 Outbox and S6 Transport
 
-- Outbox (should-have): SQLite table `(batch_uid, created_at, body, attempts)`, bounded by age or size, oldest dropped first with a logged counter. Without it, an in-memory ring of the last few batches. Batches leave in creation order.
+- Outbox: SQLite file `outbox.db` in the state directory, table `(batch_uid, created_at, body, attempts)`, bounded by `OutboxCapacity` batches (default 20000, about a week at a 30 s flush), oldest dropped first with a logged counter. Dead-lettered batches move to a `dead_letter` table that keeps the last 100. `Outbox: memory` selects an in-memory queue with the same bound. Batches leave in creation order. On shutdown the final batch is sealed and the transport gets up to 5 s to drain.
 - Request: `POST /api/agent/batches`, `application/octet-stream`, `Authorization: Bearer <agent token>`, 10 s timeout, one request in flight.
-- Responses: 202 or 200 delete from outbox (200 also covers a duplicate). 400 dead-letter, never retried. 401 or 403 stop sending, keep the outbox, require re-enrollment. 429, 5xx, timeout: backoff 1 s to 60 s with jitter.
+- Responses: 202 or 200 delete from outbox (200 also covers a duplicate). 400 dead-letter, never retried. 401 or 403 (`host_mismatch`) stop sending, keep the outbox, require re-enrollment: the agent checks the credential store every 30 s and resumes with the new token. 429, 5xx, timeout: backoff 1 s to 60 s, each delay drawn from the upper half of the current step.
 - Byte accounting: B_wire is the HTTP body length stored as `payload_bytes`. HTTP headers and TLS framing are excluded.
 
 ## 8. Optimizations and protocol items

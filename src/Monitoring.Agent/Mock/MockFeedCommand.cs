@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Net.Http.Json;
+using Monitoring.Agent.Cli;
 using Monitoring.Agent.Pipeline;
 using Monitoring.Agent.Transport;
 using Monitoring.Shared.Contracts;
@@ -10,22 +12,24 @@ namespace Monitoring.Agent.Mock;
 /// <summary>
 /// <c>mock-feed</c>: generates a deterministic trace, exports it to CSV, and sends it twice in
 /// flush-sized batches: unchanged to the raw ingest endpoint and through the series pipelines to the
-/// optimized one. Time is simulated, so an hour of data is sent in seconds.
+/// optimized one. Time is simulated, so an hour of data is sent in seconds. Each run creates and
+/// enrolls two hosts through the development host endpoint (decision A9), named after <c>--name</c>.
 /// </summary>
 public static class MockFeedCommand
 {
-    private const string RawPath = "/api/agent/batches/raw";
-    private const string OptimizedPath = "/api/agent/batches";
+    private const string RawPath = BatchSender.RawPath;
+    private const string OptimizedPath = BatchSender.OptimizedPath;
     private const long DefaultStart = 1_760_000_000;
 
     private const string Usage = """
-        Usage: mock-feed [--server URL] [--host-id GUID] [--optimized-host-id GUID] [--duration SECONDS]
+        Usage: mock-feed [--server URL] [--name NAME] [--duration SECONDS]
                          [--flush SECONDS] [--seed N] [--start UNIX_SECONDS] [--out DIRECTORY]
                          [--filter swing|deadband|gorilla]
                          [--epsilon-cpu E] [--epsilon-mem E] [--epsilon-disk E] [--epsilon-net E]
-        Defaults: --server http://localhost:5103, the dev raw and optimized hosts, 3600 s, 30 s, seed 42,
-                  start 1760000000, out research/traces, filter swing, epsilon 0.5 (cpu), 0.1 (mem),
+        Defaults: --server http://localhost:5103, name mock-s<seed>-<UTC time>, 3600 s, 30 s, seed 42,
+                  start 1760000000, out analytics/results/traces, filter swing, epsilon 0.5 (cpu), 0.1 (mem),
                   0.05 (disk), 1000 (net). The epsilon defaults are development placeholders.
+                  The hosts are named <name>-raw and <name>-<filter>. The backend must run in Development.
         """;
 
     public static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken = default)
@@ -47,9 +51,17 @@ public static class MockFeedCommand
 
         using var http = new HttpClient();
         http.BaseAddress = new Uri(options.Server);
-        var sender = new BatchSender(http);
+        var name = options.Name ?? $"mock-s{options.Seed}-{DateTime.UtcNow:yyyyMMddTHHmmss}";
+        var filterName = options.Filter.ToString().ToLowerInvariant();
+        var rawHost = await CreateAndEnrollAsync(http, $"{name}-raw", cancellationToken);
+        var optimizedHost = await CreateAndEnrollAsync(http, $"{name}-{filterName}", cancellationToken);
+        if (rawHost is null || optimizedHost is null)
+        {
+            return 1;
+        }
 
-        var raw = await FeedAsync(sender, options.HostId, options.Start, 
+        Console.WriteLine($"Enrolled hosts {name}-raw and {name}-{filterName}.");
+        var raw = await FeedAsync(new BatchSender(http, rawHost.Value.Token), rawHost.Value.HostId, options.Start,
             options.Duration, options.Flush, traces, cancellationToken);
         if (!await ReportAsync("Raw", raw))
         {
@@ -57,7 +69,7 @@ public static class MockFeedCommand
         }
 
         var optimized = await FeedOptimizedAsync(
-            sender, options.OptimizedHostId, options.Filter, options.Epsilons, options.Start, 
+            new BatchSender(http, optimizedHost.Value.Token), optimizedHost.Value.HostId, options.Filter, options.Epsilons, options.Start,
             options.Duration, options.Flush, traces, cancellationToken);
         return await ReportAsync($"Optimized ({options.Filter})", optimized) ? 0 : 1;
     }
@@ -196,6 +208,29 @@ public static class MockFeedCommand
 
     public sealed record FeedResult(long Batches, long Points, long BodyBytes, string? Failure);
 
+    /// <summary>Creates a host through the development endpoint and redeems its code. Prints only problem codes.</summary>
+    public static async Task<(Guid HostId, string Token)?> CreateAndEnrollAsync(
+        HttpClient http, string displayName, CancellationToken cancellationToken)
+    {
+        using var created = await http.PostAsJsonAsync("/api/hosts", new CreateHostRequest(displayName), cancellationToken);
+        if (!created.IsSuccessStatusCode)
+        {
+            await Console.Error.WriteLineAsync(
+                $"Creating host {displayName} failed: {await EnrollmentClient.ProblemCodeAsync(created, cancellationToken)}.");
+            return null;
+        }
+
+        var host = await created.Content.ReadFromJsonAsync<CreateHostResponse>(cancellationToken);
+        var result = await EnrollmentClient.EnrollAsync(http, EnrollCommand.CreateRequest(host!.EnrollmentCode), cancellationToken);
+        if (result.Response is not { } enrolled)
+        {
+            await Console.Error.WriteLineAsync($"Enrolling host {displayName} failed: {result.Error}.");
+            return null;
+        }
+
+        return (enrolled.HostId, enrolled.Token);
+    }
+
     private static async Task<bool> ReportAsync(string label, FeedResult result)
     {
         if (result.Failure is { } failure)
@@ -211,14 +246,13 @@ public static class MockFeedCommand
     private static bool TryParse(string[] args, out Options options)
     {
         options = new Options(
-            "http://localhost:5103", 
-            DevHosts.Raw, 
-            DevHosts.Optimized, 
+            "http://localhost:5103",
+            null,
             3600, 
             30, 
             42, 
             DefaultStart,
-            Path.Combine("research", "traces"), 
+            Path.Combine("analytics", "results", "traces"), 
             AlgorithmId.Swing, 
             MockEpsilons.Default);
         
@@ -233,15 +267,14 @@ public static class MockFeedCommand
             Options? updated = args[i] switch
             {
                 "--server" when Uri.IsWellFormedUriString(value, UriKind.Absolute) => options with { Server = value },
-                "--host-id" when Guid.TryParse(value, out var host) => options with { HostId = host },
-                "--optimized-host-id" when Guid.TryParse(value, out var host) => options with { OptimizedHostId = host },
+                "--name" when !string.IsNullOrWhiteSpace(value) => options with { Name = value },
                 "--duration" when TryPositive(value, out var duration) => options with { Duration = duration },
                 "--flush" when TryPositive(value, out var flush) => options with { Flush = flush },
                 "--seed" when int.TryParse(value, CultureInfo.InvariantCulture, out var seed) => options with { Seed = seed },
                 "--start" when long.TryParse(value, CultureInfo.InvariantCulture, out var start) && start >= 0 =>
                     options with { Start = start },
                 "--out" => options with { OutDirectory = value },
-                "--filter" when TryFilter(value, out var filter) => options with { Filter = filter },
+                "--filter" when FilterFactory.TryParse(value, out var filter) => options with { Filter = filter },
                 "--epsilon-cpu" when TryEpsilon(value, out var e) => options with { Epsilons = options.Epsilons with { Cpu = e } },
                 "--epsilon-mem" when TryEpsilon(value, out var e) => options with { Epsilons = options.Epsilons with { Mem = e } },
                 "--epsilon-disk" when TryEpsilon(value, out var e) => options with { Epsilons = options.Epsilons with { Disk = e } },
@@ -266,22 +299,9 @@ public static class MockFeedCommand
     private static bool TryEpsilon(string text, out float value) =>
         float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value) && float.IsFinite(value) && value >= 0;
 
-    private static bool TryFilter(string text, out AlgorithmId filter)
-    {
-        (var known, filter) = text switch
-        {
-            "swing" => (true, AlgorithmId.Swing),
-            "deadband" => (true, AlgorithmId.Deadband),
-            "gorilla" => (true, AlgorithmId.Gorilla),
-            _ => (false, AlgorithmId.Raw),
-        };
-        return known;
-    }
-
     private sealed record Options(
         string Server,
-        Guid HostId,
-        Guid OptimizedHostId,
+        string? Name,
         int Duration,
         int Flush,
         int Seed,

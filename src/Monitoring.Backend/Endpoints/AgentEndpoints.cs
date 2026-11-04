@@ -1,22 +1,51 @@
+using Monitoring.Backend.Auth;
+using Monitoring.Backend.Enrollment;
 using Monitoring.Backend.Ingest;
+using Monitoring.Shared.Contracts;
 
 namespace Monitoring.Backend.Endpoints;
 
 public static class AgentEndpoints
 {
+    public const string EnrollRateLimit = "enroll";
+
     private const int MaxBodyBytes = 1024 * 1024;
+    private const int MaxCodeLength = 64;
     private const string OctetStream = "application/octet-stream";
 
     public static IEndpointRouteBuilder MapAgentEndpoints(this IEndpointRouteBuilder routes)
     {
-        // TODO(phase 2): the group is open. Task 2.7 adds the AgentToken scheme, the agent policy,
-        // and the check that the envelope host ID equals the host_id claim.
-        var group = routes.MapGroup("/api/agent");
-        group.MapPost("/batches", (HttpContext context, IngestService ingest, CancellationToken cancellationToken) =>
+        // Anonymous by design: the one-time code is the credential (ARCHITECTURE.md section 3).
+        routes.MapPost("/api/agent/enroll", EnrollAsync)
+            .AllowAnonymous()
+            .RequireRateLimiting(EnrollRateLimit);
+
+        var batches = routes.MapGroup("/api/agent/batches").RequireAuthorization(AuthPolicies.AgentOnly);
+        batches.MapPost("", (HttpContext context, IngestService ingest, CancellationToken cancellationToken) =>
             IngestAsync(context, ingest, raw: false, cancellationToken));
-        group.MapPost("/batches/raw", (HttpContext context, IngestService ingest, CancellationToken cancellationToken) =>
+        batches.MapPost("/raw", (HttpContext context, IngestService ingest, CancellationToken cancellationToken) =>
             IngestAsync(context, ingest, raw: true, cancellationToken));
         return routes;
+    }
+
+    private static async Task<IResult> EnrollAsync(
+        EnrollRequest? request, EnrollmentService enrollment, HttpContext context, CancellationToken cancellationToken)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.Code) || request.Code.Length > MaxCodeLength)
+        {
+            return ApiProblem.Create(StatusCodes.Status400BadRequest, "invalid_request", "An enrollment code is required.");
+        }
+
+        var response = await enrollment.RedeemAsync(request, cancellationToken);
+        if (response is null)
+        {
+            return ApiProblem.Create(
+                StatusCodes.Status400BadRequest, "enrollment_code_invalid", "The enrollment code is unknown, used, or expired.");
+        }
+
+        // The token is shown once and must not stay in any cache on the way.
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Ok(response);
     }
 
     // The optimized and the baseline endpoint differ only in the algorithms they accept and in the stream decoding.
@@ -24,29 +53,35 @@ public static class AgentEndpoints
     {
         if (!string.Equals(context.Request.ContentType, OctetStream, StringComparison.OrdinalIgnoreCase))
         {
-            return Problem(StatusCodes.Status415UnsupportedMediaType, "unsupported_media_type", $"Content-Type must be {OctetStream}.");
+            return ApiProblem.Create(StatusCodes.Status415UnsupportedMediaType, "unsupported_media_type", $"Content-Type must be {OctetStream}.");
         }
 
         var body = await ReadBodyAsync(context.Request, cancellationToken);
         if (body is null)
         {
-            return Problem(StatusCodes.Status413PayloadTooLarge, "payload_too_large", $"The body exceeds {MaxBodyBytes} bytes.");
+            return ApiProblem.Create(StatusCodes.Status413PayloadTooLarge, "payload_too_large", $"The body exceeds {MaxBodyBytes} bytes.");
         }
 
         if (raw
                 ? !BatchValidator.TryValidateRaw(body, out var batch, out var failure)
                 : !BatchValidator.TryValidateOptimized(body, out batch, out failure))
         {
-            return Problem(StatusCodes.Status400BadRequest, failure.Code, failure.Detail);
+            return ApiProblem.Create(StatusCodes.Status400BadRequest, failure.Code, failure.Detail);
         }
 
-        var result = await ingest.IngestAsync(batch!, cancellationToken);
+        // An agent may only write its own host (ARCHITECTURE.md section 4.3).
+        if (AgentClaims.GetHostId(context.User) != batch!.Header.HostId)
+        {
+            return ApiProblem.Create(StatusCodes.Status403Forbidden, "host_mismatch", "The batch host ID does not match the agent token.");
+        }
+
+        var result = await ingest.IngestAsync(batch, cancellationToken);
         return result.Outcome switch
         {
             IngestOutcome.Created => Results.Accepted(),
             IngestOutcome.Duplicate => Results.Ok(),
-            IngestOutcome.UnknownHost => Problem(StatusCodes.Status400BadRequest, "unknown_host", "The host ID is not known."),
-            _ => Problem(StatusCodes.Status400BadRequest, result.Failure!.Value.Code, result.Failure.Value.Detail),
+            IngestOutcome.UnknownHost => ApiProblem.Create(StatusCodes.Status400BadRequest, "unknown_host", "The host ID is not known."),
+            _ => ApiProblem.Create(StatusCodes.Status400BadRequest, result.Failure!.Value.Code, result.Failure.Value.Detail),
         };
     }
 
@@ -73,11 +108,4 @@ public static class AgentEndpoints
 
         return buffer.ToArray();
     }
-
-    private static IResult Problem(int status, string code, string detail) =>
-        Results.Problem(
-            statusCode: status,
-            title: code,
-            detail: detail,
-            extensions: new Dictionary<string, object?> { ["code"] = code });
 }

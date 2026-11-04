@@ -22,6 +22,44 @@ namespace Monitoring.Backend.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Monitoring.Backend.Data.Entities.AgentCredentialEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("HostId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("host_id");
+
+                    b.Property<DateTimeOffset?>("LastUsedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_used_at");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.Property<byte[]>("SecretHash")
+                        .IsRequired()
+                        .HasColumnType("bytea")
+                        .HasColumnName("secret_hash");
+
+                    b.HasKey("Id")
+                        .HasName("pk_agent_credential");
+
+                    b.HasIndex("HostId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_agent_credential_active_host")
+                        .HasFilter("revoked_at IS NULL");
+
+                    b.ToTable("agent_credential", "app");
+                });
+
             modelBuilder.Entity("Monitoring.Backend.Data.Entities.BatchSeriesEntity", b =>
                 {
                     b.Property<int>("SeriesId")
@@ -119,6 +157,46 @@ namespace Monitoring.Backend.Data.Migrations
                             Code = "gorilla",
                             Reconstruction = "linear"
                         });
+                });
+
+            modelBuilder.Entity("Monitoring.Backend.Data.Entities.EnrollmentCodeEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<byte[]>("CodeHash")
+                        .IsRequired()
+                        .HasColumnType("bytea")
+                        .HasColumnName("code_hash");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<Guid>("HostId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("host_id");
+
+                    b.Property<DateTimeOffset?>("UsedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("used_at");
+
+                    b.HasKey("Id")
+                        .HasName("pk_enrollment_code");
+
+                    b.HasIndex("CodeHash")
+                        .IsUnique()
+                        .HasDatabaseName("uq_enrollment_code_code_hash");
+
+                    b.HasIndex("HostId")
+                        .HasDatabaseName("ix_enrollment_code_host_id");
+
+                    b.ToTable("enrollment_code", "app");
                 });
 
             modelBuilder.Entity("Monitoring.Backend.Data.Entities.HostEntity", b =>
@@ -367,6 +445,16 @@ namespace Monitoring.Backend.Data.Migrations
                     b.ToTable("metric_series", "telemetry");
                 });
 
+            modelBuilder.Entity("Monitoring.Backend.Data.Entities.AgentCredentialEntity", b =>
+                {
+                    b.HasOne("Monitoring.Backend.Data.Entities.HostEntity", null)
+                        .WithMany()
+                        .HasForeignKey("HostId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_agent_credential_host");
+                });
+
             modelBuilder.Entity("Monitoring.Backend.Data.Entities.BatchSeriesEntity", b =>
                 {
                     b.HasOne("Monitoring.Backend.Data.Entities.IngestBatchEntity", null)
@@ -382,6 +470,16 @@ namespace Monitoring.Backend.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_batch_series_metric_series");
+                });
+
+            modelBuilder.Entity("Monitoring.Backend.Data.Entities.EnrollmentCodeEntity", b =>
+                {
+                    b.HasOne("Monitoring.Backend.Data.Entities.HostEntity", null)
+                        .WithMany()
+                        .HasForeignKey("HostId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_enrollment_code_host");
                 });
 
             modelBuilder.Entity("Monitoring.Backend.Data.Entities.IngestBatchEntity", b =>

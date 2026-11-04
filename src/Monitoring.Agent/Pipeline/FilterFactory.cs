@@ -13,4 +13,17 @@ public static class FilterFactory
         AlgorithmId.Gorilla => new PassThroughFilter(),
         _ => throw new ArgumentOutOfRangeException(nameof(algorithm), algorithm, "The algorithm has no filter."),
     };
+
+    /// <summary>Parses the configured filter name: swing, deadband, or gorilla (pass-through).</summary>
+    public static bool TryParse(string? name, out AlgorithmId algorithm)
+    {
+        (var known, algorithm) = name?.ToLowerInvariant() switch
+        {
+            "swing" => (true, AlgorithmId.Swing),
+            "deadband" => (true, AlgorithmId.Deadband),
+            "gorilla" => (true, AlgorithmId.Gorilla),
+            _ => (false, AlgorithmId.Raw),
+        };
+        return known;
+    }
 }

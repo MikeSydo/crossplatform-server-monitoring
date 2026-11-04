@@ -1,0 +1,46 @@
+# Test stack for task 2.12: its own database, the backend in Development (open host endpoints,
+# decision A9), and a Linux agent on Ubuntu 24.04 that enrolls itself on first start.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.test.yml up --build -d
+#   docker compose -f docker-compose.yml -f docker-compose.test.yml down        (add -v to wipe the test data)
+#
+# The project name keeps this stack and its volumes apart from the development database.
+# Inside a container /proc/stat and /proc/meminfo describe the Docker VM, /proc/net/dev only the
+# container's own interface, and the disk is the container root file system.
+# Windows containers are not part of this file: they need Windows Pro or Enterprise and Docker in
+# Windows container mode, which cannot run next to these Linux containers.
+name: monitoring-test
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: docker/backend.test.Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      # Every mock-feed run enrolls two hosts, so the analytics sweep needs more than the default 10 per minute.
+      Enrollment__RateLimitPerMinute: "1000"
+      ConnectionStrings__Default: Host=db;Database=${POSTGRES_DB:-monitoring};Username=${POSTGRES_USER:-monitoring};Password=${POSTGRES_PASSWORD}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      # mock-feed and the host-run tools reach the test backend here. Stop a host-run backend first.
+      - "127.0.0.1:5103:8080"
+
+  agent-ubuntu:
+    build:
+      context: .
+      dockerfile: docker/agent-ubuntu.test.Dockerfile
+    hostname: test-ubuntu
+    environment:
+      AGENT_SERVER: http://backend:8080
+      AGENT_DISPLAY_NAME: test-ubuntu
+      Agent__TraceDirectory: /var/lib/monitoring-agent/traces
+    volumes:
+      - agent-ubuntu-state:/var/lib/monitoring-agent
+    depends_on:
+      - backend
+
+volumes:
+  agent-ubuntu-state:

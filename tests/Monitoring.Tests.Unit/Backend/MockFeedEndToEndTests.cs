@@ -1,7 +1,6 @@
 using System.Globalization;
 using Monitoring.Agent.Mock;
 using Monitoring.Agent.Transport;
-using Monitoring.Shared.Contracts;
 using Monitoring.Shared.Metrics;
 using Monitoring.Shared.Protocol;
 using Monitoring.Tests.Unit.Filters;
@@ -16,29 +15,22 @@ public class MockFeedEndToEndTests(BackendFixture backend)
     private const int Flush = 30;
 
     [Fact]
-    public async Task DevHosts_AreSeededInDevelopment()
-    {
-        Assert.Equal(2, await backend.ScalarAsync<long>(
-            "SELECT count(*) FROM app.host WHERE id = ANY(@ids) AND status = 'Active'",
-            ("ids", new[] { DevHosts.Raw, DevHosts.Optimized })));
-    }
-
-    [Fact]
     public async Task FedTrace_IsStoredPointForPoint_WithCountersThatMatchTheWire()
     {
+        var rawHost = await backend.CreateHostAsync();
         var generator = new MockTraceGenerator(42);
         var traces = MockTraceGenerator.Kinds
             .Select(kind => (Kind: kind, Points: generator.Generate(kind, Start, Duration)))
             .ToArray();
 
         var result = await MockFeedCommand.FeedAsync(
-            new BatchSender(backend.Client), DevHosts.Raw, Start, Duration, Flush, traces, CancellationToken.None);
+            new BatchSender(backend.Client, backend.TokenFor(rawHost)), rawHost, Start, Duration, Flush, traces, CancellationToken.None);
 
         Assert.Null(result.Failure);
         var totalPoints = traces.Sum(t => t.Points.Length);
         Assert.Equal(totalPoints, result.Points);
 
-        var host = ("h", (object)DevHosts.Raw);
+        var host = ("h", (object)rawHost);
         Assert.Equal(result.Batches, await backend.ScalarAsync<long>(
             "SELECT count(*) FROM telemetry.ingest_batch WHERE host_id = @h", host));
         Assert.Equal(result.BodyBytes, await backend.ScalarAsync<long>(
@@ -52,11 +44,11 @@ public class MockFeedEndToEndTests(BackendFixture backend)
 
         foreach (var (kind, points) in traces)
         {
-            await AssertSeriesStoredExactlyAsync(kind, points);
+            await AssertSeriesStoredExactlyAsync(rawHost, kind, points);
         }
     }
 
-    private async Task AssertSeriesStoredExactlyAsync(MetricKind kind, MetricPoint[] expected)
+    private async Task AssertSeriesStoredExactlyAsync(Guid hostId, MetricKind kind, MetricPoint[] expected)
     {
         await using var command = backend.DataSource.CreateCommand(
             """
@@ -64,7 +56,7 @@ public class MockFeedEndToEndTests(BackendFixture backend)
             FROM telemetry.metric_sample s JOIN telemetry.metric_series m ON m.id = s.series_id
             WHERE m.host_id = @h AND m.metric_kind_id = @k ORDER BY s.ts
             """);
-        command.Parameters.AddWithValue("h", DevHosts.Raw);
+        command.Parameters.AddWithValue("h", hostId);
         command.Parameters.AddWithValue("k", (short)kind);
         await using var reader = await command.ExecuteReaderAsync();
 
@@ -95,12 +87,12 @@ public class MockFeedEndToEndTests(BackendFixture backend)
         var traces = MockTraceGenerator.Kinds
             .Select(kind => (Kind: kind, Points: generator.Generate(kind, Start, duration)))
             .ToArray();
-        var sender = new BatchSender(backend.Client);
         var epsilons = MockEpsilons.Default;
 
-        var raw = await MockFeedCommand.FeedAsync(sender, rawHost, Start, duration, Flush, traces, CancellationToken.None);
+        var raw = await MockFeedCommand.FeedAsync(
+            new BatchSender(backend.Client, backend.TokenFor(rawHost)), rawHost, Start, duration, Flush, traces, CancellationToken.None);
         var optimized = await MockFeedCommand.FeedOptimizedAsync(
-            sender, optimizedHost, algorithm, epsilons, Start, duration, Flush, traces, CancellationToken.None);
+            new BatchSender(backend.Client, backend.TokenFor(optimizedHost)), optimizedHost, algorithm, epsilons, Start, duration, Flush, traces, CancellationToken.None);
 
         Assert.Null(raw.Failure);
         Assert.Null(optimized.Failure);

@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+.git/
+.idea/
+.vs/
+.venv/
+.claude/
+.junie/
+analytics/
+**/*.user
+.env

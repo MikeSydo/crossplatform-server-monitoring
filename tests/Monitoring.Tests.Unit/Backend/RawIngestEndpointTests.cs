@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Monitoring.Shared.Metrics;
@@ -13,16 +12,9 @@ public class RawIngestEndpointTests(BackendFixture backend)
 {
     private const string Path = "/api/agent/batches/raw";
 
-    private Task<HttpResponseMessage> PostAsync(byte[] body, string? contentType = "application/octet-stream")
-    {
-        var content = new ByteArrayContent(body);
-        if (contentType is not null)
-        {
-            content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
-        }
-
-        return backend.Client.PostAsync(Path, content);
-    }
+    // Authenticates as the host named in the envelope, or as asHost for bodies too broken to name one.
+    private Task<HttpResponseMessage> PostAsync(byte[] body, string? contentType = "application/octet-stream", Guid? asHost = null) =>
+        backend.PostBatchAsync(Path, body, contentType, asHost);
 
     private static async Task<string?> ProblemCodeAsync(HttpResponseMessage response)
     {
@@ -175,15 +167,6 @@ public class RawIngestEndpointTests(BackendFixture backend)
     }
 
     [Fact]
-    public async Task UnknownHost_Returns400()
-    {
-        var response = await PostAsync(TestBatches.OneSeries(Guid.NewGuid()));
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal("unknown_host", await ProblemCodeAsync(response));
-    }
-
-    [Fact]
     public async Task ArchivedHost_Returns400_AndStoresNothing()
     {
         var host = await backend.CreateHostAsync("Archived");
@@ -218,7 +201,7 @@ public class RawIngestEndpointTests(BackendFixture backend)
         var host = await backend.CreateHostAsync();
         var body = Mutate(scenario, host);
 
-        var response = await PostAsync(body);
+        var response = await PostAsync(body, asHost: host);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(expectedCode, await ProblemCodeAsync(response));
@@ -303,7 +286,12 @@ public class RawIngestEndpointTests(BackendFixture backend)
     [Fact]
     public async Task BodyOverOneMebibyte_Returns413()
     {
-        var response = await PostAsync(new byte[1024 * 1024 + 1]);
+        // An authenticated agent: the envelope header names a host with a token.
+        var host = await backend.CreateHostAsync();
+        var body = new byte[1024 * 1024 + 1];
+        TestBatches.OneSeries(host).AsSpan(0, ProtocolConstants.HeaderSize).CopyTo(body);
+
+        var response = await PostAsync(body);
 
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
     }

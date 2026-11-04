@@ -24,16 +24,16 @@ Priority order if time runs out: phases 1 to 3 are the coursework core (pipeline
 
 ## Current focus
 
-- Phase: 1
-- Next task: 1.14 (primary analysis in `research/`). It is the only open task of phase 1
-- Blockers: none
+- Phase: 2 is done. Phase 3 starts after the developer confirms the phase 2 gate
+- Next task: 3.1 (experiment matrix for the real-data analysis)
+- Blockers: none. On the development Windows machine the legacy performance counters are damaged (`lodctr /R` as administrator fixes them); the e2e Windows runner is not affected
 
 ## Phase overview
 
 | Phase | Name | Status | Gate to next phase |
 |---|---|---|---|
-| 1 | Minimal backend, mock data, two ingest variants, primary analysis | in progress | Tests pass, both endpoints store correct data, primary analysis recorded |
-| 2 | Agent and agent authentication | not started | Real agent enrolls, sends batches, data stored correctly |
+| 1 | Minimal backend, mock data, two ingest variants, primary analysis | done | Tests pass, both endpoints store correct data, primary analysis recorded |
+| 2 | Agent and agent authentication | done | Real agent enrolls, sends batches, data stored correctly |
 | 3 | Secondary analysis on real agent data | not started | Final demo numbers recorded |
 | 4 | Minimal frontend without user authentication | not started | Host list and charts work against real data |
 | 5 | User authentication, roles, enrollment and users screens | not started | Login, roles, and lockdown of open endpoints verified |
@@ -43,7 +43,7 @@ Priority order if time runs out: phases 1 to 3 are the coursework core (pipeline
 
 ## Phase 1. Minimal backend, mock data, two ingest variants, primary analysis
 
-Status: in progress
+Status: done
 
 Purpose: prove the pipeline and the storage with deterministic mock data before any real agent exists. If phases 2 to 4 run out of time, the primary analysis alone must be enough to present the research result.
 
@@ -58,11 +58,11 @@ Tasks:
 - [x] 1.7 Backend: `MonitoringDbContext`, entities, and migrations for the `telemetry` schema and the minimal `app.host`, hypertable and compression via raw SQL, lookup seed (`metric_kind`, `codec_algorithm`). Verify on a clean database.
 - [x] 1.8 Backend: ingest service and the optimized endpoint `POST /api/agent/batches`: validate, decode, reconstruct by algorithm ID, store samples and per-series counters, idempotent by batch ID, one transaction. A batch with zero series is accepted and only updates `host.last_seen_at`.
 - [x] 1.9 Backend: baseline endpoint `POST /api/agent/batches/raw`: the same envelope with the raw-binary algorithm (16 bytes per point, no filter, no Gorilla), the same storage path and counters, so X is measured between two real endpoints.
-- [x] 1.10 Mock data: deterministic generator of CPU, RAM, disk, and network traces (fixed seeds, steps, noise, plateaus, gaps) and the feeder from decision A8. It sends the same trace to both endpoints as two dev hosts (raw and optimized) and exports the original trace to `research/` for the error calculation.
+- [x] 1.10 Mock data: deterministic generator of CPU, RAM, disk, and network traces (fixed seeds, steps, noise, plateaus, gaps) and the feeder from decision A8. It sends the same trace to both endpoints as two dev hosts (raw and optimized) and exports the original trace to `analytics/results/traces` for the error calculation.
 - [x] 1.11 Dev host seeding, no authentication. Mark `TODO(phase 2)`.
 - [x] 1.12 Backend tests: valid batch on both endpoints, invalid payload, truncated stream, unknown algorithm, duplicate batch ID, host mismatch, zero-series batch, raw and optimized reconstruction equal within epsilon.
 - [x] 1.13 Verification run: build, all tests, feed the mock trace, check row counts, `payload_bytes`, and counters in the database.
-- [ ] 1.14 Primary analysis (outside the application, in `research/`): SQL for X per metric kind from `payload_bytes` and from streams only, Python notebook for Y_max, Y_norm, MAE, RMSE against the exported original traces, sweep over epsilon and filter (Swing, Deadband, none), flush interval comparison (10, 20, 30 s), plots, and a short written summary in the Results log.
+- [x] 1.14 Primary analysis (outside the application, in `analytics/`): SQL for X per metric kind from `payload_bytes` and from streams only, Python notebook for Y_max, Y_norm, MAE, RMSE against the exported original traces, sweep over epsilon and filter (Swing, Deadband, none), flush interval comparison (10, 20, 30 s), plots, and a short written summary in the Results log.
 
 Exit criteria:
 
@@ -74,22 +74,22 @@ Exit criteria:
 
 ## Phase 2. Agent and agent authentication
 
-Status: not started. Start only after the phase 1 gate. Start condition: the pipeline works and the API stores data correctly.
+Status: done. Started on developer request before 1.14 was closed (decision A28). Start condition: the pipeline works and the API stores data correctly.
 
 Tasks:
 
-- [ ] 2.1 Agent project skeleton: `Program.cs` modes `run` and `enroll`, `AgentOptions`, systemd and Windows Service hosting.
-- [ ] 2.2 Linux collectors behind `IMetricCollector`: CPU, RAM, network from `/proc`, disk via `DriveInfo`. Pure parsers with fixture tests (first tick, counter reset, wraparound, zero elapsed time).
-- [ ] 2.3 Windows collectors through PDH and memory API, behind the same interface. Parser or wrapper tests that need no Windows API.
-- [ ] 2.4 `SeriesPipeline` per metric (filter, anchor, Gorilla), `FilterFactory`, `BatchAssembler`. Reuse what phase 1 created.
-- [ ] 2.5 Transport: `BatchSender`, backoff with jitter, response handling (2xx, 400, 401, 429, 5xx). Reuse the phase 1 feeder code where possible. Idle heartbeat per decision A12: if no batch was sent for `T_max`, seal an empty batch at the next flush tick, with a test that covers a collector failure.
-- [ ] 2.6 Outbox: in-memory ring first, then SQLite outbox (should-have). Ordered replay after network loss.
-- [ ] 2.7 Backend: agent authentication. `AgentToken` scheme and handler, token cache, `SecretHasher`, host ID claim check against the envelope, revocation. Remove `TODO(phase 2)` open ingest.
-- [ ] 2.8 Backend: enrollment. Host creation and one-time code, `POST /api/agent/enroll`, hashed storage, code consumption in one transaction. Host creation without a UI follows decision A9.
-- [ ] 2.9 Agent: `enroll` command and credential stores (file mode 0600, DPAPI). Token never logged.
-- [ ] 2.10 Agent: optional local trace recording (raw 1 Hz samples to CSV) so phase 3 can compute Y on real data.
-- [ ] 2.11 Tests: backend agent authentication (valid, missing, revoked, wrong host, cross-channel misuse), enrollment (valid, used, expired, concurrent redeem).
-- [ ] 2.12 End to end on Linux: enroll an agent, run for at least one hour, check stored data, `payload_bytes`, and counters. Repeat a short run on Windows.
+- [x] 2.1 Agent project skeleton: `Program.cs` modes `run` and `enroll`, `AgentOptions`, systemd and Windows Service hosting.
+- [x] 2.2 Linux collectors behind `IMetricCollector`: CPU, RAM, network from `/proc`, disk via `DriveInfo`. Pure parsers with fixture tests (first tick, counter reset, wraparound, zero elapsed time).
+- [x] 2.3 Windows collectors through PDH and memory API, behind the same interface. Parser or wrapper tests that need no Windows API.
+- [x] 2.4 `SeriesPipeline` per metric (filter, anchor, Gorilla), `FilterFactory`, `BatchAssembler`. Reuse what phase 1 created.
+- [x] 2.5 Transport: `BatchSender`, backoff with jitter, response handling (2xx, 400, 401, 429, 5xx). Reuse the phase 1 feeder code where possible. Idle heartbeat per decision A12: if no batch was sent for `T_max`, seal an empty batch at the next flush tick, with a test that covers a collector failure.
+- [x] 2.6 Outbox: in-memory ring first, then SQLite outbox (should-have). Ordered replay after network loss.
+- [x] 2.7 Backend: agent authentication. `AgentToken` scheme and handler, token cache, `SecretHasher`, host ID claim check against the envelope, revocation. Remove `TODO(phase 2)` open ingest.
+- [x] 2.8 Backend: enrollment. Host creation and one-time code, `POST /api/agent/enroll`, hashed storage, code consumption in one transaction. Host creation without a UI follows decision A9.
+- [x] 2.9 Agent: `enroll` command and credential stores (file mode 0600, DPAPI). Token never logged.
+- [x] 2.10 Agent: optional local trace recording (raw 1 Hz samples to CSV) so phase 3 can compute Y on real data.
+- [x] 2.11 Tests: backend agent authentication (valid, missing, revoked, wrong host, cross-channel misuse), enrollment (valid, used, expired, concurrent redeem).
+- [x] 2.12 End to end on Linux: enroll an agent, run for at least one hour, check stored data, `payload_bytes`, and counters. Repeat a short run on Windows.
 
 Exit criteria:
 
@@ -106,7 +106,7 @@ Status: not started. Start only after the phase 2 gate.
 Tasks:
 
 - [ ] 3.1 Define the experiment matrix: metrics, filters, epsilon values per metric, flush intervals, run duration, load profiles (idle, CPU load, network transfer, memory growth).
-- [ ] 3.2 Run the agent on Linux (primary) and Windows (secondary) with trace recording on, long enough for each profile. Save the recorded traces in `research/`.
+- [ ] 3.2 Run the agent on Linux (primary) and Windows (secondary) with trace recording on, long enough for each profile. Save the recorded traces in `analytics/results/traces`.
 - [ ] 3.3 Offline replay: run every filter and epsilon over the recorded traces with the shared code to fill the configurations that were not run live.
 - [ ] 3.4 SQL and notebook analysis for X, Y_max, Y_norm, MAE, RMSE per metric type. State whether HTTP headers are included (they are not).
 - [ ] 3.5 Compare baseline levels 1 to 4 from `COURSEWORK_CONTEXT.md` B3 on the same traces (level 1 JSON only if its estimate is needed for the written work).
@@ -215,15 +215,25 @@ Exit criteria:
 | A21 | `metric_sample.kind` is 1 for transmitted knots and 0 for the points reconstructed between them. 2 (anchor) is not written | 2026-10-12 |
 | A22 | Protocol v1 stream details fixed by the first implementation: bits most significant first, zero padding, offset-binary delta-of-delta payloads with a 32-bit two's complement wide class, the filter works with the float32 epsilon of the envelope, and `anchor count` counts only `T_max` flushes. Detail in `TELEMETRY_PIPELINE.md` sections 3 to 6 | 2026-10-12 |
 
+| A23 | Agent packages approved: `Microsoft.Extensions.Hosting.Systemd`, `Microsoft.Extensions.Hosting.WindowsServices`, `System.Security.Cryptography.ProtectedData`, `Microsoft.Data.Sqlite` (all 10.0.11) | 2026-10-16 |
+| A24 | `mock-feed` creates and enrolls its two hosts through the development host endpoint on every run, named `<name>-raw` and `<name>-<filter>`, and prints names, never host IDs or tokens. The `--host-id` options are gone | 2026-10-16 |
+| A25 | `POST /api/hosts/{id}/enrollment-codes` and `POST /api/hosts/{id}/revoke` are open in Development like `POST /api/hosts` (A9), so revocation and re-enrollment can be exercised before phase 5. Locked down in task 5.3 | 2026-10-16 |
+| A26 | A valid batch whose envelope host ID differs from the token's `host_id` claim gets 403 `host_mismatch`. The agent treats it like 401 | 2026-10-16 |
+| A27 | The idle heartbeat counts from the last sealed batch, not the last sent one. Sealed batches leave in order, so the two agree once the outbox drains | 2026-10-16 |
+| A28 | Phase 2 started on developer request while task 1.14 (primary analysis) is still open | 2026-10-16 |
+| A29 | Analysis scripts in `analytics/` may use numpy, pandas, matplotlib, SQLAlchemy, and psycopg2 (`analytics/requirements.txt`). They are not application dependencies | 2026-10-16 |
+| A30 | The analysis folder is `analytics/` (scripts and SQL in git, generated `analytics/results/` gitignored), not `research/`. `mock-feed --out` defaults to `analytics/results/traces` | 2026-10-16 |
+| A31 | `docker-compose.test.yml` (project `monitoring-test`, own database) runs the backend in Development and an Ubuntu 24.04 agent that enrolls itself through the open host endpoint. There is no Windows container: the development machine runs Windows 11 Home with the Linux Docker engine, so the Windows agent is tested natively on the host | 2026-10-16 |
+| A32 | End-to-end tests run on fresh GitHub-hosted runners (`.github/workflows/e2e.yml`), started by hand or by the `e2e` label on a pull request. Linux: tests, mock sweep with `report.py`, and the Ubuntu agent of `docker-compose.test.yml`. Windows: agent tests, then PostgreSQL 17 of the runner image with the official TimescaleDB 2.22.1 Windows build, the backend, and the Windows agent installed natively. Each real agent is checked against its trace by `tests/e2e/compare_agent_trace.py` | 2026-10-17 |
+| A33 | Task 2.12 is accepted with 10 to 15 minute agent runs on the e2e runners (Linux and Windows) instead of one hour on Linux. Longer real-data runs belong to phase 3 | 2026-10-17 |
+
 ## Temporary shortcuts
 
-Every item must be removed by the named phase.
+Every item must be removed by the named phase. Removed in 2.7 and 2.8: unauthenticated ingest endpoints and dev host seeding.
 
 | Shortcut | Added in | Remove in |
 |---|---|---|
-| Unauthenticated ingest endpoints | 1.8, 1.9 | 2.7 |
-| Dev host seeding | 1.11 | 2.8 |
-| Open host creation (decision A9) | 2.8 | 5.3 |
+| Open host creation, new enrollment codes, and revoke, Development only (decisions A9, A25) | 2.8 | 5.3 |
 | Open read endpoints | 4.3 | 5.3 |
 
 ## Results log
@@ -258,3 +268,10 @@ One line per verified task: date, task ID, evidence (test names, command, or que
 | 2026-10-12 | 1.10 | `SeriesPipelineTests.MockTrace_IsReconstructedWithinEpsilon_AtExactlyTheOriginalTimestamps`, `BatchAssemblerTests`, `MockFeedEndToEndTests.OptimizedFeed_StoresTheRawSignalWithinEpsilon_AtTheSameTimestamps` for the three algorithms |
 | 2026-10-12 | 1.12 | Both endpoints covered as listed. Host ID mismatch between the envelope and the token cannot exist before agent authentication, so it stays with task 2.11. Phase 1 covers the unknown and the archived host |
 | 2026-10-12 | 1.2, 1.13 | Compose `db` healthy with `docker-compose.dev.yml`. `dotnet build server-monitoring.sln`: 0 warnings. `dotnet test`: 791 passed, 0 failed, 0 skipped. `mock-feed` (seed 42, 3600 s, 30 s flush, Swing, default development epsilon) against the host-run backend: 120 batches and 17897 raw points on each dev host, `payload_bytes` 298592 raw and 52989 optimized, `sum(raw_point_count)` equal per metric, stored timestamps identical on both hosts, largest stored difference per metric below its epsilon |
+| 2026-10-16 | fix | Inverted knot check in `BatchAssembler.Seal` fixed (it broke the optimized `mock-feed` after the 1.13 run). `dotnet test`: 791 passed |
+| 2026-10-16 | 2.7, 2.8 | Migration `AddAgentEnrollment` (`app.enrollment_code`, `app.agent_credential`, partial unique index on the active credential), `AgentToken` scheme with a 60 s cache, `POST /api/agent/enroll`, open Development host endpoints (A9, A25). `AgentAuthenticationTests`, `EnrollmentEndpointTests`, `TokenFormatTests`, `SchemaTests` (3 migrations, 9 RESTRICT foreign keys) |
+| 2026-10-16 | 2.1 to 2.6, 2.9, 2.10 | Agent `run`, `enroll`, `mock-feed` modes, systemd and Windows Service hosting, Linux /proc and Windows PDH collectors, `AgentPipeline`, `OutboxSender`, in-memory and SQLite outbox, credential stores, trace recording. `CollectorParserTests`, `TransportTests`, `OutboxTests`, `AgentPipelineTests` (heartbeat every 60 s with failing collectors, outage is a gap, Y within epsilon), `AgentConfigurationTests` |
+| 2026-10-16 | 2.11 | `dotnet build server-monitoring.sln`: 0 warnings. `dotnet test`: 875 passed, 0 failed. User cookie on agent routes gives 401. Agent token on user routes waits for the user routes (5.8) |
+| 2026-10-16 | 2.12 (partial) | Windows 11, host-run backend: `mock-feed --duration 600` enrolled its two hosts and sent 20 raw (49944 B) and 20 Swing (8505 B) batches. Real agent enrolled through the open host endpoint (token in DPAPI `credential.dat`) and ran 3.5 min: stored samples equal the local trace timestamps, Y_max 0.449 (cpu, epsilon 0.5), 0.099 (mem, 0.1), 0.004 (disk, 0.05), disk anchors every 60 s. Network collector left out because the machine's legacy PDH counters are missing. The one-hour Linux run is open |
+| 2026-10-16 | 2.12 (partial) | `docker-compose.test.yml`: Ubuntu 24.04 agent container enrolled itself and sent 8 batches (1857 B for 1087 raw points) in about 4 min. Stored samples equal the agent trace timestamps, Y_max 0.498 (cpu, epsilon 0.5), 0.100 (mem, 0.1), 0.019 (disk, 0.05), 267 and 628 (net rx and tx, 1000), anchors every 60 s, no errors in the agent log, no token in the backend log. `mock-feed --duration 3600` against the test backend repeated the 1.13 bytes exactly (298592 raw, 52989 Swing) |
+| 2026-10-17 | 2.12 | e2e workflow run 38972607935 on `dev` (`00b586b`), both jobs green. Linux (`ubuntu-24.04`): 875 .NET and 23 analytics tests, full 99-run mock sweep with `report.py`, Ubuntu agent 12 min: Y_max 0.496 (cpu, epsilon 0.5), 0.100 (mem, 0.1), 0.045 (disk, 0.05), 251 and 719 (net rx and tx, 1000), no missing or extra points. Windows (`windows-2025`): 754 tests, TimescaleDB 2.22.1 on the runner PostgreSQL 17, native backend, Windows agent 12 min with PDH network counters: Y_max 0.500, 0.100, 0.016, 997, 994, no missing or extra points. No token in any log. Accepted with 10 to 15 minute runs (decision A33) |

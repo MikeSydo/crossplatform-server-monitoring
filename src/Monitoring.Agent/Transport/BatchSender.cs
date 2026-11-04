@@ -21,16 +21,25 @@ public enum SendOutcome
 
 public readonly record struct SendResult(SendOutcome Outcome, HttpStatusCode? Status);
 
-public sealed class BatchSender(HttpClient http)
+/// <summary>Posts one batch body with the agent token. The token is only ever placed in the Authorization header.</summary>
+public sealed class BatchSender(HttpClient http, string token)
 {
+    public const string OptimizedPath = "/api/agent/batches";
+    public const string RawPath = "/api/agent/batches/raw";
+
+    /// <summary>Replaced after re-enrollment, so queued batches go out with the new token.</summary>
+    public string Token { get; set; } = token;
+
     public async Task<SendResult> SendAsync(string path, byte[] body, CancellationToken cancellationToken)
     {
-        using var content = new ByteArrayContent(body);
-        content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        using var request = new HttpRequestMessage(HttpMethod.Post, path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        request.Content = new ByteArrayContent(body);
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
 
         try
         {
-            using var response = await http.PostAsync(path, content, cancellationToken);
+            using var response = await http.SendAsync(request, cancellationToken);
             return new SendResult(Classify(response.StatusCode), response.StatusCode);
         }
         catch (HttpRequestException)

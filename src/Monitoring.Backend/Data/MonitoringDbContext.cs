@@ -11,6 +11,8 @@ public class MonitoringDbContext(DbContextOptions<MonitoringDbContext> options) 
         npgsql.MigrationsHistoryTable("__ef_migrations_history", "app");
 
     public DbSet<HostEntity> Hosts => Set<HostEntity>();
+    public DbSet<EnrollmentCodeEntity> EnrollmentCodes => Set<EnrollmentCodeEntity>();
+    public DbSet<AgentCredentialEntity> AgentCredentials => Set<AgentCredentialEntity>();
     public DbSet<MetricKindEntity> MetricKinds => Set<MetricKindEntity>();
     public DbSet<CodecAlgorithmEntity> CodecAlgorithms => Set<CodecAlgorithmEntity>();
     public DbSet<MetricSeriesEntity> MetricSeries => Set<MetricSeriesEntity>();

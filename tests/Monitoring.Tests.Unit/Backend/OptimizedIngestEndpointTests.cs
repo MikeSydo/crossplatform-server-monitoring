@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Monitoring.Shared.Metrics;
@@ -17,16 +16,9 @@ public class OptimizedIngestEndpointTests(BackendFixture backend)
     // A run start, a rise over four seconds, and a flat end.
     private static readonly MetricPoint[] Knots = [new(S, 10), new(S, 10), new(S + 4, 20), new(S + 6, 20)];
 
-    private Task<HttpResponseMessage> PostAsync(byte[] body, string? contentType = "application/octet-stream")
-    {
-        var content = new ByteArrayContent(body);
-        if (contentType is not null)
-        {
-            content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
-        }
-
-        return backend.Client.PostAsync(Path, content);
-    }
+    // Authenticates as the host named in the envelope, or as asHost for bodies too broken to name one.
+    private Task<HttpResponseMessage> PostAsync(byte[] body, string? contentType = "application/octet-stream", Guid? asHost = null) =>
+        backend.PostBatchAsync(Path, body, contentType, asHost);
 
     private static async Task<string?> ProblemCodeAsync(HttpResponseMessage response)
     {
@@ -262,12 +254,10 @@ public class OptimizedIngestEndpointTests(BackendFixture backend)
             "SELECT last_seen_at IS NOT NULL FROM app.host WHERE id = @h", ("h", host)));
     }
 
-    [Theory]
-    [InlineData("Active", false)]
-    [InlineData("Archived", true)]
-    public async Task UnknownOrArchivedHost_Returns400(string status, bool exists)
+    [Fact]
+    public async Task ArchivedHost_Returns400_AndStoresNothing()
     {
-        var host = exists ? await backend.CreateHostAsync(status) : Guid.NewGuid();
+        var host = await backend.CreateHostAsync("Archived");
 
         var response = await PostAsync(TestBatches.Optimized(host, AlgorithmId.Swing, new OptimizedSeries(MetricKind.CpuUsage, Knots)));
 
@@ -304,7 +294,7 @@ public class OptimizedIngestEndpointTests(BackendFixture backend)
         var host = await backend.CreateHostAsync();
         var body = Mutate(scenario, host);
 
-        var response = await PostAsync(body);
+        var response = await PostAsync(body, asHost: host);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(expectedCode, await ProblemCodeAsync(response));
@@ -418,7 +408,12 @@ public class OptimizedIngestEndpointTests(BackendFixture backend)
     [Fact]
     public async Task BodyOverOneMebibyte_Returns413()
     {
-        var response = await PostAsync(new byte[1024 * 1024 + 1]);
+        // An authenticated agent: the envelope header names a host with a token.
+        var host = await backend.CreateHostAsync();
+        var body = new byte[1024 * 1024 + 1];
+        TestBatches.OneSeries(host).AsSpan(0, ProtocolConstants.HeaderSize).CopyTo(body);
+
+        var response = await PostAsync(body);
 
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
     }

@@ -1,0 +1,6 @@
+# Analysis scripts only (decision A29). Not used by the application.
+numpy>=2.3
+pandas>=2.3
+matplotlib>=3.10
+SQLAlchemy>=2.0
+psycopg2>=2.9
