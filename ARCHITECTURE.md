@@ -62,13 +62,16 @@ Policies are attached to endpoint groups, so a new endpoint inherits its group r
 | `POST /api/hosts` | Create host, return first enrollment code | | | | yes |
 | `POST /api/hosts/{id}/enrollment-codes` | Issue a new code | | | | yes |
 | `POST /api/hosts/{id}/revoke`, `POST /api/hosts/{id}/archive` | Revoke token, archive host | | | | yes |
+| `DELETE /api/hosts/{id}` | Permanently delete a host and all its data; requires the exact display name | | | | yes |
 | `GET/POST /api/users`, `PATCH /api/users/{id}` | Manage users | | | | yes |
 | `POST /api/agent/enroll` | Redeem code for token | with valid code | | | |
 | `POST /api/agent/batches` | Send telemetry | | own host only | | |
 | `POST /api/agent/batches/raw` | Baseline telemetry: same envelope, raw-binary algorithm (decision A11) | | own host only | | |
 | `GET /healthz` | Container health | yes | | | |
 
-Until task 5.3, `POST /api/hosts`, `POST /api/hosts/{id}/enrollment-codes`, and `POST /api/hosts/{id}/revoke` are mapped anonymously and only in the Development environment (decisions A9 and A25 in `GOAL.md`).
+Until task 5.3, host creation, enrollment-code issuance, revoke, archive, unarchive, and permanent delete are mapped anonymously and only in the Development environment (decisions A9, A25, and A37 in `GOAL.md`). The read endpoints (`GET /api/hosts`, `GET /api/hosts/{id}`, `GET /api/hosts/{id}/metrics/...`) follow the same rule until 5.3 (decision A35). `GET /healthz` is always mapped. The typed-name confirmation prevents accidental deletion; it is not authorization, and callers with access to the Development API can invoke the endpoint directly.
+
+Series query: `GET /api/hosts/{id}/metrics/{kind}?instance=&from=&to=&maxPoints=`. Defaults: empty instance, `to` = now, `from` = `to` - 1 h, `maxPoints` 500 (1 to 2000). The period is at most 31 days. Invalid values give 400 `invalid_request`, an unknown host or series gives 404. Online status uses the setting `Hosts:OnlineThresholdSeconds` (default 120), because the backend does not know the agent flush interval.
 
 ## 4. Flows
 
@@ -102,12 +105,18 @@ One host has at most one active credential (partial unique index).
 
 - Host list polls `GET /api/hosts` every 15 s while the tab is visible. Status is derived on read: `Online` if any batch (data or idle heartbeat) arrived within `T_max` plus 2 flush intervals (120 s at a 30 s flush), `Offline` otherwise. `Pending`, `Revoked`, and `Archived` come from `host.status`.
 - Anchors guarantee a knot per series at least every `T_max`, so data batches arrive regularly even for flat signals. If no batch was sent for `T_max` (for example when collectors produce nothing), the agent sends an empty idle heartbeat batch. The backend accepts a batch with zero series and only updates `last_seen_at`.
-- Chart queries use `time_bucket` with width `(to - from) / maxPoints`, so the UI never receives more points than it can draw. A gap longer than `T_max` plus one flush interval is returned as a break.
+- Chart queries use `time_bucket` with `avg(value)` and a whole-second width of `(to - from) / (maxPoints / 2)`, so the UI never receives more than `maxPoints` points, including breaks. A gap between buckets longer than the width plus 90 s (`T_max` plus a 30 s flush) is returned as a point with a null value, which the chart draws as a break.
 - Polling only. No WebSockets.
 
 ### 4.5 Revocation and re-enrollment
 
-Admin revokes: the backend sets `revoked_at`, sets host status `Revoked`, and evicts the cache entry. The next agent request returns 401 and the agent stops, keeping its outbox. The Admin issues a new code for the same host ID and flow 4.2 repeats, so history stays attached and queued batches are still accepted. Hosts are archived, never deleted.
+Admin revokes: the backend sets `revoked_at`, sets host status `Revoked`, and evicts the cache entry. The next agent request returns 401 and the agent stops, keeping its outbox. The Admin issues a new code for the same host ID and flow 4.2 repeats, so history stays attached and queued batches are still accepted.
+
+### 4.6 Permanent host deletion
+
+`DELETE /api/hosts/{id}` requires a JSON body with `confirmationName` exactly matching the host's displayed name. The backend locks the host row, verifies the name, and in one transaction deletes its metric samples, per-batch series counters, batches, metric series, enrollment codes, credentials, and host row in foreign-key-safe order. Credential cache entries are evicted after commit. This works for every host status and is irreversible; use archive when history must be preserved. Deleting a host invalidates its agent credentials, so the agent can no longer upload to that host.
+
+The current host-management API is anonymous in Development only. Exact-name confirmation is a guard against mistakes, not a security boundary; task 5.3 must apply the Admin policy before these endpoints are exposed outside Development.
 
 ## 5. Data model
 
@@ -223,7 +232,7 @@ Design points:
 - `ingest_batch.payload_bytes` is the HTTP body length (B_wire).
 - `UNIQUE (host_id, batch_uid)` is the idempotency key. `metric_series` is unique on `(host_id, metric_kind_id, instance)`.
 - Users are a small `app_user` table with a checked `role` column and `security_stamp`. Full ASP.NET Core Identity tables are not used.
-- Foreign keys use RESTRICT. Hosts are archived, not deleted, so experiment data survives.
+- Foreign keys use RESTRICT. Archive preserves the host and experiment data; the explicit permanent-delete operation removes dependent telemetry and credentials transactionally.
 - `metric_kind` and `codec_algorithm` are lookup tables seeded by migrations. `codec_algorithm.id` equals the envelope algorithm ID.
 - Chunks older than 7 days are compressed by a compression policy.
 - `host.created_by`, `enrollment_code.created_by`, and `agent_credential.revoked_by` reference `app_user`. Until `app_user` exists (task 5.1) the phase 1 migrations omit these columns, and the `app_user` migration adds them.

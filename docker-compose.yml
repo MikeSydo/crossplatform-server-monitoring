@@ -14,5 +14,19 @@ services:
       timeout: 5s
       retries: 12
 
+  backend:
+    build:
+      context: .
+    restart: unless-stopped
+    environment:
+      # Until phase 5 the host and metric endpoints exist only in Development (decision A35).
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      ConnectionStrings__Default: Host=db;Database=${POSTGRES_DB:-monitoring};Username=${POSTGRES_USER:-monitoring};Password=${POSTGRES_PASSWORD}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+
 volumes:
   pgdata:

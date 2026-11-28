@@ -24,8 +24,8 @@ Priority order if time runs out: phases 1 to 3 are the coursework core (pipeline
 
 ## Current focus
 
-- Phase: 2 is done. Phase 3 starts after the developer confirms the phase 2 gate
-- Next task: 3.1 (experiment matrix for the real-data analysis)
+- Phase: 4 is done. Phase 3 is skipped on developer request (decision A34)
+- Next task: 5.1 (user auth table, `PasswordHasher`, cookie scheme, antiforgery, login rate limit)
 - Blockers: none. On the development Windows machine the legacy performance counters are damaged (`lodctr /R` as administrator fixes them); the e2e Windows runner is not affected
 
 ## Phase overview
@@ -34,8 +34,8 @@ Priority order if time runs out: phases 1 to 3 are the coursework core (pipeline
 |---|---|---|---|
 | 1 | Minimal backend, mock data, two ingest variants, primary analysis | done | Tests pass, both endpoints store correct data, primary analysis recorded |
 | 2 | Agent and agent authentication | done | Real agent enrolls, sends batches, data stored correctly |
-| 3 | Secondary analysis on real agent data | not started | Final demo numbers recorded |
-| 4 | Minimal frontend without user authentication | not started | Host list and charts work against real data |
+| 3 | Secondary analysis on real agent data | not started (skipped for now, A34) | Final demo numbers recorded |
+| 4 | Minimal frontend without user authentication | done | Host list and charts work against real data |
 | 5 | User authentication, roles, enrollment and users screens | not started | Login, roles, and lockdown of open endpoints verified |
 | 6 | Deployment and distribution (if time allows) | not started | Install and run from published artifacts |
 
@@ -123,18 +123,19 @@ Exit criteria:
 
 ## Phase 4. Minimal frontend without user authentication
 
-Status: not started. Start only after the phase 3 gate.
+Status: done. Started on developer request without the phase 3 gate (decision A34).
 
 Tasks:
 
-- [ ] 4.1 `Monitoring.Web` scaffold: Vite, React, TypeScript strict, MUI theme, ESLint, Vitest, Testing Library, `react-router`, `@mui/x-charts`.
-- [ ] 4.2 API client layer (same origin, error types) and DTO types matching `Monitoring.Shared/Contracts`.
-- [ ] 4.3 Backend: read endpoints `GET /api/hosts`, `GET /api/hosts/{id}`, latest values, metric series with `time_bucket` and `maxPoints`. Open for now, marked `TODO(phase 5)`.
-- [ ] 4.4 Host list page with online and offline status and polling.
-- [ ] 4.5 Host detail page with current values and time-series charts, gaps shown as breaks, time range selector.
-- [ ] 4.6 Loading, error, and empty states. Component tests for each page.
-- [ ] 4.7 `Dockerfile` that builds the SPA into the backend `wwwroot`, and the `backend` service in `docker-compose.yml`. One command starts db and backend.
-- [ ] 4.8 Check with a running agent: status flips to offline when the agent stops, charts match stored data.
+- [x] 4.1 `Monitoring.Web` scaffold: Vite, React, TypeScript strict, MUI theme, ESLint, Vitest, Testing Library, `react-router`, `@mui/x-charts`.
+- [x] 4.2 API client layer (same origin, error types) and DTO types matching `Monitoring.Shared/Contracts`.
+- [x] 4.3 Backend: read endpoints `GET /api/hosts`, `GET /api/hosts/{id}`, latest values, metric series with `time_bucket` and `maxPoints`. Open for now, marked `TODO(phase 5)`.
+- [x] 4.4 Host list page with online and offline status and polling.
+- [x] 4.5 Host detail page with current values and time-series charts, gaps shown as breaks, time range selector.
+- [x] 4.6 Loading, error, and empty states. Component tests for each page.
+- [x] 4.7 `Dockerfile` that builds the SPA into the backend `wwwroot`, and the `backend` service in `docker-compose.yml`. One command starts db and backend.
+- [x] 4.8 Check with a running agent: status flips to offline when the agent stops, charts match stored data.
+- [x] 4.9 Development-only permanent host deletion in a Danger zone, with exact display-name confirmation and transactional removal of all host data.
 
 Exit criteria:
 
@@ -151,7 +152,7 @@ Tasks:
 
 - [ ] 5.1 Backend: `app_user` table and migration, `PasswordHasher`, cookie scheme, antiforgery, login rate limit, `security_stamp` validation.
 - [ ] 5.2 Backend: `AdminOnly` and `ViewerOrAdmin` policies applied to endpoint groups per the matrix in `ARCHITECTURE.md` section 3. Bootstrap Admin seeder.
-- [ ] 5.3 Backend: lock down every endpoint marked `TODO(phase 5)` (host creation, enrollment codes, read endpoints, revoke, archive).
+- [ ] 5.3 Backend: lock down every endpoint marked `TODO(phase 5)` (host creation, enrollment codes, read endpoints, revoke, archive, unarchive, permanent delete).
 - [ ] 5.4 Backend: `/api/auth/login`, `/api/auth/logout`, `/api/auth/me`, and users endpoints with the last-Admin and self-disable protections.
 - [ ] 5.5 Frontend: auth context, login page, `RequireAuth`, `RequireAdmin`, 401 and 403 handling, `X-XSRF-TOKEN`.
 - [ ] 5.6 Frontend: enrollment screen (create host, show the one-time code once, copy the agent command), revoke and archive actions.
@@ -226,6 +227,10 @@ Exit criteria:
 | A31 | `docker-compose.test.yml` (project `monitoring-test`, own database) runs the backend in Development and an Ubuntu 24.04 agent that enrolls itself through the open host endpoint. There is no Windows container: the development machine runs Windows 11 Home with the Linux Docker engine, so the Windows agent is tested natively on the host | 2026-10-16 |
 | A32 | End-to-end tests run on fresh GitHub-hosted runners (`.github/workflows/e2e.yml`), started by hand or by the `e2e` label on a pull request. Linux: tests, mock sweep with `report.py`, and the Ubuntu agent of `docker-compose.test.yml`. Windows: agent tests, then PostgreSQL 17 of the runner image with the official TimescaleDB 2.22.1 Windows build, the backend, and the Windows agent installed natively. Each real agent is checked against its trace by `tests/e2e/compare_agent_trace.py` | 2026-10-17 |
 | A33 | Task 2.12 is accepted with 10 to 15 minute agent runs on the e2e runners (Linux and Windows) instead of one hour on Linux. Longer real-data runs belong to phase 3 | 2026-10-17 |
+| A34 | Phase 3 is skipped on developer request and stays `not started`. Phase 4 starts without the phase 3 gate | 2026-11-27 |
+| A35 | Phase 4 read endpoints (`GET /api/hosts`, `/api/hosts/{id}`, `/metrics/latest`, `/metrics/{kind}`) are anonymous and mapped only in Development, like A9. A compose backend needs `ASPNETCORE_ENVIRONMENT=Development` (set in `.env`) until phase 5. Host status is computed at read time with `Hosts:OnlineThresholdSeconds` (default 120) | 2026-11-27 |
+| A36 | Phase 4 has a minimal Create host dialog on top of the development `POST /api/hosts`. It shows the enrollment code once. The full enrollment screen with revoke and archive stays in 5.6 | 2026-11-27 |
+| A37 | Permanent host deletion is separate from reversible archive. In Development, any caller can delete a host of any status only by supplying its exact display name; the backend purges all dependent telemetry, enrollment codes, and credentials in one transaction. Typed confirmation is not authorization. Keep the route Development-only until task 5.3 applies Admin authorization | 2026-11-27 |
 
 ## Temporary shortcuts
 
@@ -233,8 +238,8 @@ Every item must be removed by the named phase. Removed in 2.7 and 2.8: unauthent
 
 | Shortcut | Added in | Remove in |
 |---|---|---|
-| Open host creation, new enrollment codes, and revoke, Development only (decisions A9, A25) | 2.8 | 5.3 |
-| Open read endpoints | 4.3 | 5.3 |
+| Open host management (create, enrollment codes, revoke, archive, unarchive, and permanent delete), Development only (decisions A9, A25, A37) | 2.8/4.9 | 5.3 |
+| Open read endpoints, Development only (decision A35) | 4.3 | 5.3 |
 
 ## Results log
 
@@ -275,3 +280,5 @@ One line per verified task: date, task ID, evidence (test names, command, or que
 | 2026-10-16 | 2.12 (partial) | Windows 11, host-run backend: `mock-feed --duration 600` enrolled its two hosts and sent 20 raw (49944 B) and 20 Swing (8505 B) batches. Real agent enrolled through the open host endpoint (token in DPAPI `credential.dat`) and ran 3.5 min: stored samples equal the local trace timestamps, Y_max 0.449 (cpu, epsilon 0.5), 0.099 (mem, 0.1), 0.004 (disk, 0.05), disk anchors every 60 s. Network collector left out because the machine's legacy PDH counters are missing. The one-hour Linux run is open |
 | 2026-10-16 | 2.12 (partial) | `docker-compose.test.yml`: Ubuntu 24.04 agent container enrolled itself and sent 8 batches (1857 B for 1087 raw points) in about 4 min. Stored samples equal the agent trace timestamps, Y_max 0.498 (cpu, epsilon 0.5), 0.100 (mem, 0.1), 0.019 (disk, 0.05), 267 and 628 (net rx and tx, 1000), anchors every 60 s, no errors in the agent log, no token in the backend log. `mock-feed --duration 3600` against the test backend repeated the 1.13 bytes exactly (298592 raw, 52989 Swing) |
 | 2026-10-17 | 2.12 | e2e workflow run 38972607935 on `dev` (`00b586b`), both jobs green. Linux (`ubuntu-24.04`): 875 .NET and 23 analytics tests, full 99-run mock sweep with `report.py`, Ubuntu agent 12 min: Y_max 0.496 (cpu, epsilon 0.5), 0.100 (mem, 0.1), 0.045 (disk, 0.05), 251 and 719 (net rx and tx, 1000), no missing or extra points. Windows (`windows-2025`): 754 tests, TimescaleDB 2.22.1 on the runner PostgreSQL 17, native backend, Windows agent 12 min with PDH network counters: Y_max 0.500, 0.100, 0.016, 997, 994, no missing or extra points. No token in any log. Accepted with 10 to 15 minute runs (decision A33) |
+| 2026-11-27 | 4.1 to 4.8 | Frontend scaffold (`Monitoring.Web`), API client, anonymous Development read endpoints (4.3, A35), HostList (4.4), HostDetail with charts and current value cards (4.5), loading/empty/error states (4.6), root multi-stage `Dockerfile` and backend compose service (4.7). `dotnet test` (903 passed), `npm run lint` clean, `npm test` (20 passed), `npm run build` succeeds |
+| 2026-11-27 | 4.9 | `HostQueryEndpointTests`: deletion across Pending/Online/Offline/Revoked/Archived, exact-name guard, telemetry and credential cleanup, cached-token invalidation, and a compressed TimescaleDB chunk. Full `dotnet test` (915 passed), `npm test` (26 passed), `npm run lint` clean, `npm run build` succeeds |
