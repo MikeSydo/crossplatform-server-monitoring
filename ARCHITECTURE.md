@@ -235,7 +235,7 @@ Design points:
 - Foreign keys use RESTRICT. Archive preserves the host and experiment data; the explicit permanent-delete operation removes dependent telemetry and credentials transactionally.
 - `metric_kind` and `codec_algorithm` are lookup tables seeded by migrations. `codec_algorithm.id` equals the envelope algorithm ID.
 - Chunks older than 7 days are compressed by a compression policy.
-- `host.created_by`, `enrollment_code.created_by`, and `agent_credential.revoked_by` reference `app_user`. Until `app_user` exists (task 5.1) the phase 1 migrations omit these columns, and the `app_user` migration adds them.
+- `host.created_by`, `enrollment_code.created_by`, and `agent_credential.revoked_by` reference `app_user`. Until `app_user` exists (task 5.1) the earlier migrations omit these columns, and the `app_user` migration adds them.
 - Column lists in the diagram are the planned shape. The migrations are the source of truth once they exist.
 
 ## 6. Configuration and secrets
@@ -243,7 +243,7 @@ Design points:
 - Backend settings come from environment variables. Compose provides `ConnectionStrings__Default`, `BOOTSTRAP_ADMIN_USERNAME`, `BOOTSTRAP_ADMIN_PASSWORD`. A backend run on the host (development) takes `ConnectionStrings:Default` from `dotnet user-secrets`, never from `appsettings*.json`.
 - The EF Core migration history table is `app.__ef_migrations_history`, so `public` stays empty.
 - ASP.NET Core Data Protection keys are persisted to a volume so restarts keep sessions.
-- Agent settings (`Agent` section): `ServerUrl` (overrides the URL stored at enrollment), `StateDirectory`, `FlushSeconds` (10 to 30), `Filter` (swing, deadband, gorilla), `Epsilon` per metric, `Outbox` (sqlite or memory), `OutboxCapacity`, and the optional `TraceDirectory` for raw trace recording. Token and outbox live in the agent state directory, never in `appsettings*.json`: `credential.json` (mode 0600, directory 0700) on Linux or `credential.dat` (DPAPI, machine scope) on Windows, and `outbox.db`.
+- Agent settings (`Agent` section): `ServerUrl` (overrides the URL stored at enrollment), `StateDirectory`, `FlushSeconds` (10 to 30), `Filter` (swing, deadband, gorilla, or raw: 16-byte points to `POST /api/agent/batches/raw`, baseline level 2 for the live traffic run, decision A38), `Epsilon` per metric, `Outbox` (sqlite or memory), `OutboxCapacity`, and the optional `TraceDirectory` for raw trace recording. Token and outbox live in the agent state directory, never in `appsettings*.json`: `credential.json` (mode 0600, directory 0700) on Linux or `credential.dat` (DPAPI, machine scope) on Windows, and `outbox.db`.
 - TLS is required beyond a local demo, because the bearer token and the session cookie are credentials.
 
 ## 7. Deployment
@@ -255,6 +255,7 @@ Design points:
 | `demo-agent` | Optional Linux agent container, compose profile `demo` | volume for token and outbox |
 | Test stack | `docker-compose.test.yml` over `docker-compose.yml`, project `monitoring-test`: own database, backend in Development, Ubuntu 24.04 agent that enrolls itself on first start (`docker/`) | volumes `pgdata` and `agent-ubuntu-state` of that project |
 | End-to-end CI | `.github/workflows/e2e.yml` on GitHub-hosted `ubuntu-24.04` and `windows-2025` runners, created and destroyed per run (decision A32) | artifacts of the run |
+| Live research run | `.github/workflows/live.yml`: a chain of segments of up to about 5 h per OS (a hosted job lasts at most 6 h), each a fresh runner with the database, the backend, a raw and a swing agent side by side, and `tests/e2e/load_profile.py` (decision A41) | artifacts per segment and the `live-report` artifact |
 | Agent on Linux | Self-contained publish, systemd unit, dedicated non-root user | `/var/lib/monitoring-agent` |
 | Agent on Windows | Self-contained publish, Windows Service | `%ProgramData%\MonitoringAgent`, token protected with DPAPI |
 
@@ -298,10 +299,10 @@ src/
   Monitoring.Agent/
     Program.cs, Worker.cs, AgentOptions.cs, appsettings*.json   run and enroll modes, 1 Hz loop, flush timer
     Collectors/       IMetricCollector, CollectorFactory, DiskCollector, MetricMath, Linux/ (ProcFile, ProcParsers, collectors), Windows/ (PdhQuery, collectors)
-    Pipeline/         SeriesPipeline, FilterFactory, BatchAssembler, AgentPipeline, TraceRecorder
+    Pipeline/         SeriesPipeline, FilterFactory, BatchAssembler, RawBatchAssembler, AgentPipeline, TraceRecorder
     Outbox/           IOutbox, SqliteOutbox, InMemoryOutbox
     Transport/        BatchSender, BackoffPolicy, OutboxSender, EnrollmentClient
-    Mock/             MockTraceGenerator, RawBatchAssembler, TraceExporter, MockFeedCommand (phase 1, decision A8)
+    Mock/             MockTraceGenerator (profiles mixed, idle, load), TraceExporter, MockFeedCommand (decision A8), TraceReader, TraceReplay, ReplayCommand (offline replay, decision A39)
     Credentials/      AgentCredential, ICredentialStore, FileCredentialStore (0600), DpapiCredentialStore
     Cli/              EnrollCommand
   Monitoring.Backend/
@@ -326,4 +327,4 @@ tests/
   Monitoring.Tests.Unit/   Bits, Gorilla, Filters, Reconstruction, Protocol, Agent, Backend
 ```
 
-Root files: `Dockerfile`, `docker-compose.yml`, `docker-compose.dev.yml`, `.env.example`, `analytics/` (analysis scripts and evaluation SQL, task 1.14; the generated `analytics/results/` with traces, tables, and plots stays outside git).
+Root files: `Dockerfile`, `docker-compose.yml`, `docker-compose.dev.yml`, `.env.example`, `analytics/` (analysis scripts and evaluation SQL; the generated `analytics/results/` with traces, tables, and plots stays outside git; `analytics/datasets/` holds the dataset manifests and live traces, the month traces themselves are gitignored).

@@ -9,7 +9,7 @@ public static class HostEndpoints
     private const int MaxDisplayNameLength = 200;
 
     /// <summary>
-    /// TODO(phase 5): open host management for development (GOAL.md decision A9). Task 5.3 puts the group
+    /// TODO(user-auth): open host management for development (GOAL.md decision A9). Task 5.3 puts the group
     /// behind the cookie scheme and the AdminOnly policy. Mapped only in Development.
     /// </summary>
     public static IEndpointRouteBuilder MapDevelopmentHostEndpoints(this IEndpointRouteBuilder routes)
@@ -25,7 +25,7 @@ public static class HostEndpoints
     }
 
     /// <summary>
-    /// TODO(phase 5): open read endpoints for development (GOAL.md decision A35). Task 5.3 puts them
+    /// TODO(user-auth): open read endpoints for development (GOAL.md decision A35). Task 5.3 puts them
     /// behind the cookie scheme and the ViewerOrAdmin policy. Mapped only in Development.
     /// </summary>
     public static IEndpointRouteBuilder MapDevelopmentHostReadEndpoints(this IEndpointRouteBuilder routes)

@@ -17,6 +17,10 @@ TRACES_DIR = RESULTS_DIR / "traces"
 TABLES_DIR = RESULTS_DIR / "tables"
 PLOTS_DIR = RESULTS_DIR / "plots"
 RUNS_FILE = RESULTS_DIR / "runs.csv"
+# Datasets of the traffic analysis (month traces gitignored, manifests and live traces in git) and their results.
+DATASETS_DIR = ANALYTICS_DIR / "datasets"
+TRAFFIC_DIR = RESULTS_DIR / "traffic"
+AGENT_PROJECT = REPO_ROOT / "src" / "Monitoring.Agent" / "Monitoring.Agent.csproj"
 
 DB_URL_VARIABLE = "ANALYTICS_DB_URL"
 
@@ -69,13 +73,19 @@ def load_runs(sweep_id: str | None = None) -> pd.DataFrame:
 
 
 def load_trace(path: str | Path) -> pd.DataFrame:
-    """Reads an original trace exported by mock-feed: columns metric (code), timestamp, value."""
+    """Reads an original trace exported by mock-feed or recorded by the agent (.csv or .csv.gz):
+    columns metric (code), timestamp, value."""
     path = Path(path)
     if not path.is_absolute():
         path = RESULTS_DIR / path
     trace = pd.read_csv(path)
     trace["metric"] = trace["metric"].map(METRIC_CODES)
     return trace
+
+
+def agent_dll(configuration: str = "Debug") -> Path:
+    """The built agent, which runs mock-feed and replay."""
+    return REPO_ROOT / "src" / "Monitoring.Agent" / "bin" / configuration / "net10.0" / "Monitoring.Agent.dll"
 
 
 def save_table(table: pd.DataFrame, name: str) -> None:

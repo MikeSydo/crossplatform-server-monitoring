@@ -1,7 +1,7 @@
 using Monitoring.Shared.Metrics;
 using Monitoring.Shared.Protocol;
 
-namespace Monitoring.Agent.Mock;
+namespace Monitoring.Agent.Pipeline;
 
 /// <summary>Seals one flush window of points into a raw-binary (algorithm 0) envelope.</summary>
 public static class RawBatchAssembler

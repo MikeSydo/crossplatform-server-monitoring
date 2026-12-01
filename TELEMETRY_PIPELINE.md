@@ -154,6 +154,7 @@ Metric kinds (equal to `telemetry.metric_kind.id`):
 
 - Outbox: SQLite file `outbox.db` in the state directory, table `(batch_uid, created_at, body, attempts)`, bounded by `OutboxCapacity` batches (default 20000, about a week at a 30 s flush), oldest dropped first with a logged counter. Dead-lettered batches move to a `dead_letter` table that keeps the last 100. `Outbox: memory` selects an in-memory queue with the same bound. Batches leave in creation order. On shutdown the final batch is sealed and the transport gets up to 5 s to drain.
 - Request: `POST /api/agent/batches`, `application/octet-stream`, `Authorization: Bearer <agent token>`, 10 s timeout, one request in flight.
+- Raw mode (decision A38): with `Agent:Filter=raw` there is no filter and no encoder. The samples of each flush window are sealed as 16-byte points (algorithm 0, the same envelope as `mock-feed`'s raw host) and the sender routes every body by its algorithm ID: algorithm 0 to `POST /api/agent/batches/raw`, the others to `POST /api/agent/batches`. A non-finite value or a timestamp that did not advance yields no point, as in S1. The idle heartbeat applies unchanged. It exists only as the level 2 baseline of the live traffic run.
 - Responses: 202 or 200 delete from outbox (200 also covers a duplicate). 400 dead-letter, never retried. 401 or 403 (`host_mismatch`) stop sending, keep the outbox, require re-enrollment: the agent checks the credential store every 30 s and resumes with the new token. 429, 5xx, timeout: backoff 1 s to 60 s, each delay drawn from the upper half of the current step.
 - Byte accounting: B_wire is the HTTP body length stored as `payload_bytes`. HTTP headers and TLS framing are excluded.
 
@@ -161,7 +162,7 @@ Metric kinds (equal to `telemetry.metric_kind.id`):
 
 | Item | Effect | Note |
 |---|---|---|
-| Round-in-range Swing knot values (approved for phase 3 only, `GOAL.md` decision A14) | Choose the value with the fewest significant mantissa bits inside the allowed interval. The error guarantee is unchanged. Gorilla XOR benefits directly | Could be a separate algorithm ID so both variants are compared on the same traces |
+| Round-in-range Swing knot values (approved for the traffic analysis only, `GOAL.md` decision A14) | Choose the value with the fewest significant mantissa bits inside the allowed interval. The error guarantee is unchanged. Gorilla XOR benefits directly | Could be a separate algorithm ID so both variants are compared on the same traces |
 | Cross-batch Gorilla state | Saves the first-knot bytes per stream | Rejected for now: one lost batch would make later batches undecodable |
 
 ## 9. Tests per stage

@@ -1,0 +1,13 @@
+{
+  "generator": "Monitoring.Agent mock-feed --export-only true",
+  "profile": "load",
+  "seed": 42,
+  "start": 1760000000,
+  "duration_seconds": 2592000,
+  "file": "mock-load-seed42-start1760000000-2592000s.csv",
+  "format": "metric,timestamp,value (metric 1 cpu.usage, 2 mem.used, 3 disk.used, 4 net.rx, 5 net.tx)",
+  "points": 12895479,
+  "bytes": 306362582,
+  "sha256": "9837d4fa0518a3de1a460c89c0604f88e1b230479d158287b1259af4c539417f",
+  "command": "dotnet src/Monitoring.Agent/bin/Debug/net10.0/Monitoring.Agent.dll mock-feed --export-only true --profile load --seed 42 --start 1760000000 --duration 2592000 --out analytics/datasets/mock-load-seed42"
+}

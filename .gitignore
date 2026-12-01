@@ -8,6 +8,10 @@
 
 # Generated analysis output (traces, run manifest, tables, plots) stays outside git
 /analytics/results/
+# The 30-day traces of the traffic analysis are too large for git (about 300 MB each). Their manifest.json files are committed,
+# the traces are published separately. Live traces (analytics/datasets/live, gzip) are committed.
+/analytics/datasets/mock-*/*.csv
+/analytics/datasets/mock-*/*.csv.gz
 .ipynb_checkpoints/
 
 # User-specific files
