@@ -7,7 +7,7 @@
 # batches (payload_bytes), per-batch series counters, samples, and the agent's own 1 Hz trace.
 #
 # Environment: SEGMENT, PROFILE (idle or load), MINUTES, OUT_DIR, and optionally SEED, FLUSH, EPS_CPU,
-# EPS_MEM, EPS_DISK, EPS_NET, DOWNLOAD_URL, UPLOAD_URL. Run from the repository root after a Release build.
+# EPS_MEM, EPS_DISK, EPS_NET, DOWNLOAD_URL. Run from the repository root after a Release build.
 set -euo pipefail
 
 : "${SEGMENT:?}" "${PROFILE:?}" "${MINUTES:?}" "${OUT_DIR:?}"
@@ -48,7 +48,7 @@ for variant in raw swing; do
 done
 
 python3 tests/e2e/load_profile.py --profile "$PROFILE" --minutes "$MINUTES" --seed $((SEED + SEGMENT)) \
-  --activities "$OUT_DIR/activities.csv" ${DOWNLOAD_URL:+--download-url "$DOWNLOAD_URL"} ${UPLOAD_URL:+--upload-url "$UPLOAD_URL"} \
+  --activities "$OUT_DIR/activities.csv" ${DOWNLOAD_URL:+--download-url "$DOWNLOAD_URL"} \
   | tee "$OUT_DIR/load.log"
 
 # SIGTERM lets each agent close its open segments, seal the final batch, and drain the outbox.

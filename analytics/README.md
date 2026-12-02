@@ -55,7 +55,7 @@ of scope because the backend stores the reconstructed 1 Hz series for every algo
 | `live_report.py` | Turns the artifacts of `.github/workflows/live.yml` into the measured and replayed tables, and copies the live traces for `datasets/live/` |
 | `traffic.py`, `traffic_plots.py` | Pure calculations and figures shared by both reports |
 | `datasets/` | Dataset and live traces. See `datasets/README.md` for what is committed |
-| `../tests/e2e/load_profile.py` | Idle and load activities on a live runner: CPU, memory, disk, and network download and upload |
+| `../tests/e2e/load_profile.py` | Idle and load activities on a live runner: CPU, memory, disk, and rate-limited HTTP downloads from the Microsoft CDN |
 | `../tests/e2e/live_segment.sh`, `live_segment.ps1` | One live segment on a Linux or Windows runner |
 
 The levels follow `COURSEWORK_CONTEXT.md` B3:
@@ -157,7 +157,8 @@ Run the commands from the repository root. No backend is needed for steps 1 to 4
    Or start it from the Actions tab: live, then Run workflow. Defaults:
    - five segments of 290 minutes: idle, load, idle, load, idle;
    - epsilon 1 percentage point for cpu, mem, and disk;
-   - the Cloudflare speed-test endpoints for network load.
+   - network load from rate-limited downloads of the .NET SDK on the Microsoft CDN (speed-test services refuse
+     GitHub runners; there is no upload).
 
    Linux and Windows run in parallel, so the whole run takes about 25 hours.
 3. **Get the report:**

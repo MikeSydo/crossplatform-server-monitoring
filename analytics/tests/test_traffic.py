@@ -171,6 +171,18 @@ class LoadProfileTests(unittest.TestCase):
         self.assertTrue({p.activity for p in first} <= {*load_profile.ACTIVITIES, "pause"})
         self.assertTrue(all(p.seconds <= 900 for p in first))
 
+    def test_short_segment_still_sees_several_kinds_of_load(self) -> None:
+        plan = load_profile.schedule(44, 600)
+        work = [a for a in plan if a.activity != "pause"]
+        self.assertEqual(sum(a.seconds for a in plan), 600)
+        self.assertGreaterEqual(len({a.activity for a in work}), 3)
+        self.assertTrue(all(a.seconds <= 100 for a in work))
+
+    def test_full_segment_schedule_keeps_activities_of_2_to_15_minutes(self) -> None:
+        work = [a for a in load_profile.schedule(7, 290 * 60) if a.activity != "pause"]
+        self.assertTrue(all(120 <= a.seconds <= 900 for a in work[:-1]))
+        self.assertNotIn("upload", {a.activity for a in work})
+
     def test_idle_run_writes_one_activity(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             activities = Path(directory) / "activities.csv"

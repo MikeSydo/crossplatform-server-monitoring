@@ -97,7 +97,7 @@ One host has at most one active credential (partial unique index).
 1. Agent seals a batch every flush interval, writes it to the outbox, and posts it with the bearer token.
 2. Backend resolves the credential (cache, then database), compares the hash, and checks `revoked_at`. Any failure returns 401.
 3. Backend validates magic, version, algorithm, and size, then checks that the envelope host ID equals the `host_id` claim. A mismatch returns 403 `host_mismatch` (decision A26).
-4. In one transaction: insert `ingest_batch` with `ON CONFLICT (host_id, batch_uid) DO NOTHING`. Zero rows means a duplicate: commit, return 200, write nothing else.
+4. In one transaction (run again when PostgreSQL aborts it with a deadlock or a serialization failure, decision A42): insert `ingest_batch` with `ON CONFLICT (host_id, batch_uid) DO NOTHING`. Zero rows means a duplicate: commit, return 200, write nothing else.
 5. For a new batch: decode each series stream, join the first knot to the stored last knot of the series, reconstruct the 1 Hz grid, bulk-insert samples, insert `batch_series` counters, update the last knot and `host.last_seen_at`, commit, return 202. Knots are not joined across a run-start marker or when they are more than `T_max` apart (`TELEMETRY_PIPELINE.md` section 3).
 6. Agent deletes the batch from the outbox on 2xx. 400 goes to dead-letter. 401 stops sending until re-enrollment. 429, 5xx, and timeouts retry with exponential backoff and jitter. One batch is in flight at a time, oldest first.
 

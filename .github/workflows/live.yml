@@ -34,11 +34,8 @@ on:
         description: Swing epsilon for net.rx and net.tx (bytes per second)
         default: "50000"
       download_url:
-        description: HTTP URL the load activities download from (network rx)
-        default: https://speed.cloudflare.com/__down?bytes=100000000
-      upload_url:
-        description: HTTP URL the load activities upload to (network tx)
-        default: https://speed.cloudflare.com/__up
+        description: HTTP URL the load activities download from, at a limited rate (empty = the .NET SDK on the Microsoft CDN)
+        default: ""
   pull_request:
     types: [labeled, synchronize]
 
@@ -92,7 +89,6 @@ jobs:
       EPS_DISK: ${{ inputs.eps_disk || '1' }}
       EPS_NET: ${{ inputs.eps_net || '50000' }}
       DOWNLOAD_URL: ${{ inputs.download_url }}
-      UPLOAD_URL: ${{ inputs.upload_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -139,7 +135,6 @@ jobs:
       EPS_DISK: ${{ inputs.eps_disk || '1' }}
       EPS_NET: ${{ inputs.eps_net || '50000' }}
       DOWNLOAD_URL: ${{ inputs.download_url }}
-      UPLOAD_URL: ${{ inputs.upload_url }}
     steps:
       - uses: actions/checkout@v4
 

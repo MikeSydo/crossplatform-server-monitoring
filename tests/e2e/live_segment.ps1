@@ -8,7 +8,7 @@
 # Everything runs in one step because the runner ends the processes of a step when the step finishes.
 #
 # Environment: SEGMENT, PROFILE (idle or load), MINUTES, OUT_DIR, PGUSER, PGPASSWORD, PGBIN, and
-# optionally SEED, FLUSH, EPS_CPU, EPS_MEM, EPS_DISK, EPS_NET, DOWNLOAD_URL, UPLOAD_URL.
+# optionally SEED, FLUSH, EPS_CPU, EPS_MEM, EPS_DISK, EPS_NET, DOWNLOAD_URL.
 $ErrorActionPreference = 'Stop'
 
 function Get-Setting([string]$name, [string]$default) {
@@ -98,7 +98,6 @@ Remove-Item Env:Agent__StateDirectory
 $load = @('tests/e2e/load_profile.py', '--profile', $profileName, '--minutes', $minutes, '--seed', ($seed + $segment),
     '--activities', "$out/activities.csv")
 if ($env:DOWNLOAD_URL) { $load += @('--download-url', $env:DOWNLOAD_URL) }
-if ($env:UPLOAD_URL) { $load += @('--upload-url', $env:UPLOAD_URL) }
 python @load 2>&1 | Tee-Object -FilePath "$out/load.log"
 
 # Stop-Service waits until each agent has sent its final batch (the agent gives the outbox up to 5 s).

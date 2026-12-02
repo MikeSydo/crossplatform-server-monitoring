@@ -3,8 +3,10 @@
 The script runs for --minutes and is the timer of one live segment:
 - idle: it only waits, so the agents see the host at rest (the backend and database still run beside them);
 - load: it runs a seeded schedule of activities with pauses between them: CPU work on a varying share of the
-  cores, memory growth and release, disk writes and cleanup on the system volume, and network download and
-  upload through HTTP.
+  cores, memory growth and release, disk writes and cleanup on the system volume, and HTTP downloads at a
+  limited rate. The default source is the Microsoft CDN that serves .NET (GitHub-hosted runners reach it;
+  speed-test endpoints refuse data-center addresses). There is no upload: sending gigabytes of random data to
+  someone else's service is not acceptable, and net.tx still moves with the acknowledgements of each download.
 
 Every activity is written to --activities as start_ts,end_ts,activity,intensity, so the analysis can tell the parts
 of a segment apart. A failing network endpoint is logged and skipped; it never stops the segment.
@@ -28,9 +30,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 CHUNK = 64 * 1024 * 1024
-ACTIVITIES = ["cpu", "memory", "disk", "download", "upload", "combined"]
-DEFAULT_DOWNLOAD_URL = "https://speed.cloudflare.com/__down?bytes=100000000"
-DEFAULT_UPLOAD_URL = "https://speed.cloudflare.com/__up"
+ACTIVITIES = ["cpu", "memory", "disk", "download", "combined"]
+DEFAULT_DOWNLOAD_URL = "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.400/dotnet-sdk-10.0.400-linux-x64.tar.gz"
+# Download rate at intensity 1. A modest, varying rate is enough for the agent to see transfers, and it keeps
+# the load on the public CDN small.
+DOWNLOAD_BYTES_PER_SECOND = 5 * 1024 * 1024
 # Some endpoints refuse the default Python-urllib agent. A generic name identifies nothing about the host or the user.
 HEADERS = {"User-Agent": "load-profile/1.0"}
 
@@ -71,17 +75,20 @@ def default_work_dir() -> Path:
 
 
 def schedule(seed: int, seconds: int) -> list[Activity]:
-    """Activities of 2 to 15 minutes with pauses of 0.5 to 2 minutes, until the segment is covered."""
+    """Activities of 2 to 15 minutes with pauses of 0.5 to 2 minutes, until the segment is covered. A short
+    segment (a smoke run) gets shorter activities, at most a sixth of it, so it still sees several kinds."""
     rng = random.Random(seed)
+    longest = max(60, min(900, seconds // 6))
+    longest_pause = max(15, min(120, seconds // 20))
     plan: list[Activity] = []
     covered = 0
     while covered < seconds:
         activity = rng.choice(ACTIVITIES)
-        length = min(rng.randint(120, 900), seconds - covered)
+        length = min(rng.randint(min(120, longest // 2), longest), seconds - covered)
         plan.append(Activity(activity, length, round(rng.uniform(0.3, 1.0), 2)))
         covered += length
         if covered < seconds:
-            pause = min(rng.randint(30, 120), seconds - covered)
+            pause = min(rng.randint(min(30, longest_pause // 2), longest_pause), seconds - covered)
             plan.append(Activity("pause", pause, 0.0))
             covered += pause
     return plan
@@ -147,29 +154,26 @@ def disk(seconds: int, intensity: float, work_dir: Path, stop: threading.Event) 
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
-def download(seconds: int, url: str, stop: threading.Event) -> None:
+def download(seconds: int, url: str, intensity: float, stop: threading.Event) -> None:
+    """Reads the URL again and again, paced to intensity * DOWNLOAD_BYTES_PER_SECOND."""
+    rate = DOWNLOAD_BYTES_PER_SECOND * intensity
+    block = 64 * 1024
     end = time.time() + seconds
+    started, received = time.time(), 0
     while time.time() < end and not stop.is_set():
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=HEADERS), timeout=30) as response:
-                while time.time() < end and not stop.is_set() and response.read(1024 * 1024):
-                    pass
+                while time.time() < end and not stop.is_set():
+                    data = response.read(block)
+                    if not data:
+                        break
+                    received += len(data)
+                    # Sleep until the bytes received so far match the target rate.
+                    ahead = received / rate - (time.time() - started)
+                    if ahead > 0:
+                        stop.wait(ahead)
         except OSError as error:
             log(f"download failed: {error}")
-            stop.wait(10)
-
-
-def upload(seconds: int, url: str, stop: threading.Event) -> None:
-    payload = os.urandom(8 * 1024 * 1024)
-    end = time.time() + seconds
-    while time.time() < end and not stop.is_set():
-        try:
-            request = urllib.request.Request(url, data=payload, method="POST",
-                                             headers={**HEADERS, "Content-Type": "application/octet-stream"})
-            with urllib.request.urlopen(request, timeout=60) as response:
-                response.read()
-        except OSError as error:
-            log(f"upload failed: {error}")
             stop.wait(10)
 
 
@@ -190,9 +194,7 @@ def run_activity(activity: Activity, arguments: argparse.Namespace) -> None:
     if activity.activity == "disk":
         start(disk, activity.seconds, activity.intensity, arguments.work_dir, stop)
     if activity.activity in ("download", "combined"):
-        start(download, activity.seconds, arguments.download_url, stop)
-    if activity.activity == "upload":
-        start(upload, activity.seconds, arguments.upload_url, stop)
+        start(download, activity.seconds, arguments.download_url, activity.intensity, stop)
 
     end = time.time() + activity.seconds
     while time.time() < end:
@@ -214,12 +216,10 @@ def main() -> int:
     parser.add_argument("--activities", type=Path, required=True, help="CSV of the activities that ran")
     parser.add_argument("--work-dir", type=Path, default=default_work_dir())
     parser.add_argument("--download-url", default=DEFAULT_DOWNLOAD_URL)
-    parser.add_argument("--upload-url", default=DEFAULT_UPLOAD_URL)
     arguments = parser.parse_args()
 
-    for url in (arguments.download_url, arguments.upload_url):
-        if urllib.parse.urlparse(url).scheme not in ("http", "https"):
-            parser.error(f"not an HTTP URL: {url}")
+    if urllib.parse.urlparse(arguments.download_url).scheme not in ("http", "https"):
+        parser.error(f"not an HTTP URL: {arguments.download_url}")
 
     seconds = int(arguments.minutes * 60)
     plan = [Activity("idle", seconds, 0.0)] if arguments.profile == "idle" else schedule(arguments.seed, seconds)
