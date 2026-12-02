@@ -300,6 +300,8 @@ FakesAssemblies/
 # Node.js Tools for Visual Studio
 .ntvs_analysis.dat
 node_modules/
+# Vite build output of the web UI; the backend image builds it into wwwroot.
+/src/Monitoring.Web/dist/
 
 # Visual Studio 6 build log
 *.plg

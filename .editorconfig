@@ -1,0 +1,5 @@
+# Editors write LF, matching .gitattributes, so a file saved on Windows does not come back with CRLF.
+root = true
+
+[*]
+end_of_line = lf
