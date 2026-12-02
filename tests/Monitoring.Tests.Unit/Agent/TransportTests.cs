@@ -31,9 +31,12 @@ public class TransportTests
 
         public List<string?> Tokens { get; } = [];
 
+        public List<string> Paths { get; } = [];
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Tokens.Add(request.Headers.Authorization?.Parameter);
+            Paths.Add(request.RequestUri!.AbsolutePath);
             var status = _next < script.Length ? script[_next++] : HttpStatusCode.Accepted;
             return status is { } code
                 ? Task.FromResult(new HttpResponseMessage(code))
@@ -84,6 +87,19 @@ public class TransportTests
         await RunUntilAsync(sender, () => outbox.Count == 0);
 
         Assert.Equal(2, handler.Tokens.Count);
+    }
+
+    [Fact]
+    public async Task EachBatch_GoesToTheEndpointOfItsAlgorithm()
+    {
+        var (sender, handler, outbox) = Create(() => null);
+        outbox.Enqueue(Body());
+        outbox.Enqueue(BatchAssembler.SealEmpty(AlgorithmId.Raw, Guid.NewGuid(), Guid.CreateVersion7()));
+        outbox.Enqueue(BatchAssembler.SealEmpty(AlgorithmId.Gorilla, Guid.NewGuid(), Guid.CreateVersion7()));
+
+        await RunUntilAsync(sender, () => outbox.Count == 0);
+
+        Assert.Equal([BatchSender.OptimizedPath, BatchSender.RawPath, BatchSender.OptimizedPath], handler.Paths);
     }
 
     [Fact]

@@ -44,29 +44,55 @@ public sealed class EnrollmentService(NpgsqlDataSource dataSource, AgentTokenCac
         await using var connection = await dataSource.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
 
-        // FOR UPDATE serializes concurrent redeems of one code: the second waits and then sees used_at.
+        // Lock the host before the code. Deletion and code issuance use the same order, preventing
+        // a host-delete/code-redemption deadlock and serializing all enrollment changes for the host.
         Guid hostId;
         await using (var select = new NpgsqlCommand(
             """
-            SELECT c.id, c.host_id
-            FROM app.enrollment_code c JOIN app.host h ON h.id = c.host_id
-            WHERE c.code_hash = @code_hash AND c.used_at IS NULL AND c.expires_at > @now AND h.status <> @archived
-            FOR UPDATE OF c
+            SELECT host_id FROM app.enrollment_code WHERE code_hash = @code_hash
             """,
             connection))
         {
             select.Parameters.AddWithValue("code_hash", SecretHasher.Hash(request.Code));
-            select.Parameters.AddWithValue("now", now);
-            select.Parameters.AddWithValue("archived", HostStatus.Archived);
-            await using var reader = await select.ExecuteReaderAsync(ct);
-            if (!await reader.ReadAsync(ct))
+            var result = await select.ExecuteScalarAsync(ct);
+            if (result is not Guid foundHostId)
             {
                 return null;
             }
 
-            var codeId = reader.GetGuid(0);
-            hostId = reader.GetGuid(1);
-            await reader.CloseAsync();
+            hostId = foundHostId;
+        }
+
+        await using (var lockHost = new NpgsqlCommand(
+            "SELECT status FROM app.host WHERE id = @id FOR UPDATE", connection))
+        {
+            lockHost.Parameters.AddWithValue("id", hostId);
+            var status = (string?)await lockHost.ExecuteScalarAsync(ct);
+            if (status is null || status == HostStatus.Archived)
+            {
+                return null;
+            }
+        }
+
+        Guid codeId;
+        await using (var selectCode = new NpgsqlCommand(
+            """
+            SELECT id FROM app.enrollment_code
+            WHERE host_id = @host_id AND code_hash = @code_hash AND used_at IS NULL AND expires_at > @now
+            FOR UPDATE
+            """,
+            connection))
+        {
+            selectCode.Parameters.AddWithValue("host_id", hostId);
+            selectCode.Parameters.AddWithValue("code_hash", SecretHasher.Hash(request.Code));
+            selectCode.Parameters.AddWithValue("now", now);
+            var result = await selectCode.ExecuteScalarAsync(ct);
+            if (result is not Guid foundCodeId)
+            {
+                return null;
+            }
+
+            codeId = foundCodeId;
             await ExecuteAsync(connection, "UPDATE app.enrollment_code SET used_at = @now WHERE id = @id", ct,
                 ("now", now), ("id", codeId));
         }

@@ -7,12 +7,16 @@ const string usage = """
     Usage: Monitoring.Agent [run]                                  sample, filter, and send (default)
            Monitoring.Agent enroll --server URL --code CODE        redeem a one-time enrollment code
            Monitoring.Agent mock-feed [options]                    send a deterministic mock trace (development)
+           Monitoring.Agent replay --trace FILE [options]          replay a trace offline through every filter (research)
     """;
 
 switch (args)
 {
     case ["mock-feed", .. var feedArgs]:
         return await MockFeedCommand.RunAsync(feedArgs);
+
+    case ["replay", .. var replayArgs]:
+        return await ReplayCommand.RunAsync(replayArgs);
 
     case ["enroll", .. var enrollArgs]:
     {

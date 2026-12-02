@@ -8,7 +8,7 @@
 #            with real PDH collectors for AGENT_MINUTES, checked the same way.
 #
 # Results, traces, and logs are uploaded as artifacts. Runs on demand, on a push to dev, or for a
-# pull request labeled e2e, because Windows minutes count double against the private repository quota.
+# pull request labeled e2e.
 name: e2e
 
 on:

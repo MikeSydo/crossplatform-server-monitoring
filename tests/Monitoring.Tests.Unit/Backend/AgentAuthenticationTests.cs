@@ -144,7 +144,7 @@ public class AgentAuthenticationTests(BackendFixture backend)
     [Fact]
     public async Task UserCookie_IsNotAcceptedOnAgentRoutes()
     {
-        // Phase 5 adds the cookie scheme. Agent routes name only AgentToken, so a cookie never authenticates them.
+        // User authentication (GOAL.md section 5) adds the cookie scheme. Agent routes name only AgentToken, so a cookie never authenticates them.
         var host = await backend.CreateHostAsync();
 
         var response = await SendAsync(

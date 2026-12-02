@@ -11,7 +11,14 @@ namespace Monitoring.Backend.Ingest;
 /// </summary>
 public sealed class IngestService(NpgsqlDataSource dataSource, SampleWriter sampleWriter, TimeProvider clock)
 {
-    public async Task<IngestResult> IngestAsync(ParsedBatch batch, CancellationToken cancellationToken)
+    /// <summary>
+    /// Agents that send at the same moment can deadlock in PostgreSQL, for example when their first batches
+    /// create the same new TimescaleDB chunk. The whole transaction rolls back, so it is simply run again.
+    /// </summary>
+    public Task<IngestResult> IngestAsync(ParsedBatch batch, CancellationToken cancellationToken) =>
+        TransientDatabaseRetry.RunAsync(token => IngestOnceAsync(batch, token), TransientDatabaseRetry.DefaultDelay, cancellationToken);
+
+    private async Task<IngestResult> IngestOnceAsync(ParsedBatch batch, CancellationToken cancellationToken)
     {
         var header = batch.Header;
         var now = clock.GetUtcNow();

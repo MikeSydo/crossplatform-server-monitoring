@@ -288,7 +288,7 @@ def results_log_markdown(
     epsilon_percent: float,
     date: str,
     trace_label: str,
-    phase: int = 1,
+    analysis: str = "mock sweep",
 ) -> str:
     """Rows of the GOAL.md Results log for the reference configuration: one per metric and filter, and one
     per filter over all metrics. X full body is the metric's true share of the HTTP body (header included)."""
@@ -306,10 +306,10 @@ def results_log_markdown(
     totals = _run_totals(reference, body).groupby("filter")[["x_streams_percent", "x_full_body_percent"]].mean()
 
     lines = [
-        "| Date | Phase | Trace | Metric | Filter | Epsilon | X streams only | X full body | Y_max | Y_norm | Notes |",
+        "| Date | Analysis | Trace | Metric | Filter | Epsilon | X streams only | X full body | Y_max | Y_norm | Notes |",
         "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
-    prefix = f"| {date} | {phase} | {trace_label} |"
+    prefix = f"| {date} | {analysis} | {trace_label} |"
     for metric in METRICS:
         for name in FILTERS:
             if (metric, name) not in x_rows.index:

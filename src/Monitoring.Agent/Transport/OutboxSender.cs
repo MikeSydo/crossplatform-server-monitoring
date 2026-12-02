@@ -41,7 +41,7 @@ public sealed class OutboxSender(
                 continue;
             }
 
-            var result = await sender.SendAsync(BatchSender.OptimizedPath, entry.Body, cancellationToken);
+            var result = await sender.SendAsync(BatchSender.PathFor(entry.Body), entry.Body, cancellationToken);
             switch (result.Outcome)
             {
                 case SendOutcome.Accepted:

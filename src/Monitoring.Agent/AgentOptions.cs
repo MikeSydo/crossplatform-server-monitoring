@@ -21,7 +21,7 @@ public sealed class AgentOptions
 
     public int FlushSeconds { get; set; } = 30;
 
-    /// <summary>swing, deadband, or gorilla (pass-through).</summary>
+    /// <summary>swing, deadband, gorilla (pass-through), or raw (16 bytes per point to the raw endpoint, decision A38).</summary>
     public string Filter { get; set; } = "swing";
 
     public EpsilonOptions Epsilon { get; set; } = new();
@@ -60,7 +60,7 @@ public sealed class AgentOptions
 
         if (!FilterFactory.TryParse(Filter, out _))
         {
-            yield return "Agent:Filter must be swing, deadband, or gorilla.";
+            yield return "Agent:Filter must be swing, deadband, gorilla, or raw.";
         }
 
         if (!UsesSqliteOutbox && !string.Equals(Outbox, "memory", StringComparison.OrdinalIgnoreCase))

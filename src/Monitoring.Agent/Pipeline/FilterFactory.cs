@@ -14,7 +14,10 @@ public static class FilterFactory
         _ => throw new ArgumentOutOfRangeException(nameof(algorithm), algorithm, "The algorithm has no filter."),
     };
 
-    /// <summary>Parses the configured filter name: swing, deadband, or gorilla (pass-through).</summary>
+    /// <summary>
+    /// Parses the configured filter name: swing, deadband, gorilla (pass-through), or raw (no filter and no
+    /// encoder, baseline level 2, decision A38). Raw has no <see cref="Create"/> filter.
+    /// </summary>
     public static bool TryParse(string? name, out AlgorithmId algorithm)
     {
         (var known, algorithm) = name?.ToLowerInvariant() switch
@@ -22,6 +25,7 @@ public static class FilterFactory
             "swing" => (true, AlgorithmId.Swing),
             "deadband" => (true, AlgorithmId.Deadband),
             "gorilla" => (true, AlgorithmId.Gorilla),
+            "raw" => (true, AlgorithmId.Raw),
             _ => (false, AlgorithmId.Raw),
         };
         return known;
