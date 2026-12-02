@@ -1,4 +1,4 @@
-"""Host load for the live runs (decision A41). Standard library only, same behavior on Linux and Windows.
+"""Host load for the live runs. Standard library only, same behavior on Linux and Windows.
 
 The script runs for --minutes and is the timer of one live segment:
 - idle: it only waits, so the agents see the host at rest (the backend and database still run beside them);

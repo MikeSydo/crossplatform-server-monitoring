@@ -8,7 +8,7 @@ using Monitoring.Shared.Protocol;
 
 namespace Monitoring.Tests.Unit.Backend;
 
-/// <summary>The AgentToken scheme on both ingest endpoints (task 2.11).</summary>
+/// <summary>The AgentToken scheme on both ingest endpoints.</summary>
 [Collection(BackendCollection.Name)]
 public class AgentAuthenticationTests(BackendFixture backend)
 {
@@ -144,7 +144,7 @@ public class AgentAuthenticationTests(BackendFixture backend)
     [Fact]
     public async Task UserCookie_IsNotAcceptedOnAgentRoutes()
     {
-        // User authentication (GOAL.md section 5) adds the cookie scheme. Agent routes name only AgentToken, so a cookie never authenticates them.
+        // User authentication adds the cookie scheme. Agent routes name only AgentToken, so a cookie never authenticates them.
         var host = await backend.CreateHostAsync();
 
         var response = await SendAsync(

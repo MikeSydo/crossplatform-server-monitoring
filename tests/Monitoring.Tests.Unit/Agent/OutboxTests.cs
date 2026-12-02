@@ -4,7 +4,7 @@ using Monitoring.Shared.Protocol;
 
 namespace Monitoring.Tests.Unit.Agent;
 
-/// <summary>Both outbox implementations: FIFO order, capacity, dead letters, attempts, and SQLite replay (task 2.6).</summary>
+/// <summary>Both outbox implementations: FIFO order, capacity, dead letters, attempts, and SQLite replay.</summary>
 public sealed class OutboxTests : IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), $"outbox-{Guid.NewGuid():N}");

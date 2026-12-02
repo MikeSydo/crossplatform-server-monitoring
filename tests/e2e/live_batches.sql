@@ -1,4 +1,4 @@
--- Every batch one host sent, for the live traffic analysis (decision A41).
+-- Every batch one host sent, for the live traffic analysis.
 -- payload_bytes is the HTTP body length (B_wire); a batch without series is an idle heartbeat.
 -- psql variable: host (display name). Run with psql --csv -v host=NAME -f live_batches.sql
 SELECT b.batch_uid,

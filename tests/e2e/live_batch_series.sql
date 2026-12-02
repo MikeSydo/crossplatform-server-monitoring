@@ -1,4 +1,4 @@
--- Per-batch series counters of one host, for the live traffic analysis (decision A41).
+-- Per-batch series counters of one host, for the live traffic analysis.
 -- psql variable: host (display name). Run with psql --csv -v host=NAME -f live_batch_series.sql
 SELECT b.batch_uid,
        m.metric_kind_id AS metric,

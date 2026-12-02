@@ -10,7 +10,7 @@ using Testcontainers.PostgreSql;
 
 namespace Monitoring.Tests.Unit.Backend;
 
-/// <summary>One TimescaleDB container and one backend instance shared by all backend tests (decision A15).</summary>
+/// <summary>One TimescaleDB container and one backend instance shared by all backend tests.</summary>
 public sealed class BackendFixture : IAsyncLifetime
 {
     // Keep in sync with docker-compose.yml.
@@ -125,7 +125,7 @@ public sealed class BackendFixture : IAsyncLifetime
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
-            // Development maps the open host endpoints that the enrollment tests rely on (decision A9).
+            // Development maps the open host endpoints that the enrollment tests rely on.
             builder.UseEnvironment("Development");
             builder.UseSetting("ConnectionStrings:Default", connectionString);
 

@@ -13,7 +13,7 @@ namespace Monitoring.Agent.Mock;
 /// <c>mock-feed</c>: generates a deterministic trace, exports it to CSV, and sends it twice in
 /// flush-sized batches: unchanged to the raw ingest endpoint and through the series pipelines to the
 /// optimized one. Time is simulated, so an hour of data is sent in seconds. Each run creates and
-/// enrolls two hosts through the development host endpoint (decision A9), named after <c>--name</c>.
+/// enrolls two hosts through the development host endpoint, named after <c>--name</c>.
 /// </summary>
 public static class MockFeedCommand
 {

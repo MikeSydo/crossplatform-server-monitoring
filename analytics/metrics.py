@@ -1,6 +1,6 @@
 """Pure calculations of the primary analysis. Every function takes and returns DataFrames, no database.
 
-Definitions follow COURSEWORK_CONTEXT.md part B:
+Definitions of the traffic analysis:
   X       = (1 - B(proposed) / B(baseline level 2)) * 100
   Y_max   = max |v - v_hat|, Y_norm = Y_max / (V_max - V_min) * 100
   MAE, RMSE over the original samples that were stored.
@@ -21,7 +21,7 @@ HEADER_BYTES = 37
 # The first knot of every self-contained stream is written in full: 64-bit timestamp and 64-bit value.
 FIRST_KNOT_BYTES = 16
 
-# Working hypothesis of COURSEWORK_CONTEXT.md B1, X in percent.
+# Working hypothesis: the expected X in percent, per metric.
 HYPOTHESIS = {
     "cpu.usage": (30, 50),
     "mem.used": (50, 80),
@@ -290,7 +290,7 @@ def results_log_markdown(
     trace_label: str,
     analysis: str = "mock sweep",
 ) -> str:
-    """Rows of the GOAL.md Results log for the reference configuration: one per metric and filter, and one
+    """Rows of the Result_Log.md tables for the reference configuration: one per metric and filter, and one
     per filter over all metrics. X full body is the metric's true share of the HTTP body (header included)."""
     reference = _at_reference(x[x["flush_seconds"] == flush_seconds], epsilon_percent)
     x_rows = reference.groupby(["metric", "filter"]).agg(

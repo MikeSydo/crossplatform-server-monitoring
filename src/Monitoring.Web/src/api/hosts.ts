@@ -10,7 +10,7 @@ export const listHosts = (archivedOrSignal?: boolean | AbortSignal, signal?: Abo
 export const getHost = (id: string, includeArchived = false, signal?: AbortSignal) =>
   apiRequest<HostDetail>(`/api/hosts/${encodeURIComponent(id)}${includeArchived ? '?includeArchived=true' : ''}`, { signal });
 
-/** Development endpoint (decision A36). The returned code is shown once and never stored. */
+/** Development endpoint. The returned code is shown once and never stored. */
 export const createHost = (displayName: string) =>
   apiRequest<CreateHostResponse>('/api/hosts', { method: 'POST', body: { displayName } });
 

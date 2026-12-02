@@ -24,7 +24,7 @@ AGENT_PROJECT = REPO_ROOT / "src" / "Monitoring.Agent" / "Monitoring.Agent.cspro
 
 DB_URL_VARIABLE = "ANALYTICS_DB_URL"
 
-# Metric kind IDs of protocol v1 (decision A17) and their codes in telemetry.metric_kind.
+# Metric kind IDs of protocol v1 and their codes in telemetry.metric_kind.
 METRIC_CODES = {1: "cpu.usage", 2: "mem.used", 3: "disk.used", 4: "net.rx", 5: "net.tx"}
 METRICS = list(METRIC_CODES.values())
 LOSSY_FILTERS = ["swing", "deadband"]

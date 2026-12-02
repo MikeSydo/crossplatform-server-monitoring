@@ -19,7 +19,7 @@ services:
       context: .
     restart: unless-stopped
     environment:
-      # Until user authentication (GOAL.md section 5) the host and metric endpoints exist only in Development (decision A35).
+      # Until user authentication is built, the host and metric endpoints exist only in Development.
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
       ConnectionStrings__Default: Host=db;Database=${POSTGRES_DB:-monitoring};Username=${POSTGRES_USER:-monitoring};Password=${POSTGRES_PASSWORD}
     depends_on:

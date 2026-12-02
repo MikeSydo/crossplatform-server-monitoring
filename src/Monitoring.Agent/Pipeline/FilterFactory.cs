@@ -16,7 +16,7 @@ public static class FilterFactory
 
     /// <summary>
     /// Parses the configured filter name: swing, deadband, gorilla (pass-through), or raw (no filter and no
-    /// encoder, baseline level 2, decision A38). Raw has no <see cref="Create"/> filter.
+    /// encoder, baseline level 2). Raw has no <see cref="Create"/> filter.
     /// </summary>
     public static bool TryParse(string? name, out AlgorithmId algorithm)
     {

@@ -5,7 +5,7 @@ using Monitoring.Agent.Collectors.Windows;
 
 namespace Monitoring.Tests.Unit.Agent;
 
-/// <summary>/proc parsers and the counter math behind the collectors, on fixtures (task 2.2 and 2.3).</summary>
+/// <summary>/proc parsers and the counter math behind the collectors, on fixtures.</summary>
 public class CollectorParserTests
 {
     private const string Stat = """

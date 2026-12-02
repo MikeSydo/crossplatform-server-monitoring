@@ -21,7 +21,7 @@ public sealed class AgentOptions
 
     public int FlushSeconds { get; set; } = 30;
 
-    /// <summary>swing, deadband, gorilla (pass-through), or raw (16 bytes per point to the raw endpoint, decision A38).</summary>
+    /// <summary>swing, deadband, gorilla (pass-through), or raw (16 bytes per point to the raw endpoint).</summary>
     public string Filter { get; set; } = "swing";
 
     public EpsilonOptions Epsilon { get; set; } = new();
@@ -32,7 +32,7 @@ public sealed class AgentOptions
     /// <summary>Most batches the outbox keeps. 20000 batches are about a week at a 30 s flush.</summary>
     public int OutboxCapacity { get; set; } = 20_000;
 
-    /// <summary>When set, raw 1 Hz samples are recorded to CSV files in this directory (task 2.10).</summary>
+    /// <summary>When set, raw 1 Hz samples are recorded to CSV files in this directory.</summary>
     public string? TraceDirectory { get; set; }
 
     public AlgorithmId Algorithm => FilterFactory.TryParse(Filter, out var algorithm)

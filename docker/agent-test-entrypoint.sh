@@ -1,6 +1,6 @@
 #!/bin/sh
 # Test entrypoint: on the first start the agent creates its host through the open development
-# endpoint (GOAL.md decision A9) and enrolls with the one-time code, which is never printed.
+# endpoint and enrolls with the one-time code, which is never printed.
 # Later starts reuse the stored credential.
 set -eu
 

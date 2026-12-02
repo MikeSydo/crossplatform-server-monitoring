@@ -7,7 +7,7 @@ using Monitoring.Shared.Protocol;
 
 namespace Monitoring.Tests.Unit.Agent;
 
-/// <summary>Agent options, credential stores, and secret redaction (tasks 2.1 and 2.9).</summary>
+/// <summary>Agent options, credential stores, and secret redaction.</summary>
 public sealed class AgentConfigurationTests : IDisposable
 {
     private const string Token = "mst_0123456789abcdef0123456789abcdef.c2VjcmV0LXNlY3JldC1zZWNyZXQtc2VjcmV0LXNlY3JldA";

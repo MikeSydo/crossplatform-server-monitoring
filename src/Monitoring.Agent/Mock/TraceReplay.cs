@@ -30,7 +30,7 @@ public sealed record ReplaySeriesResult(
 public sealed record ReplayResult(ReplayConfig Config, long Batches, long BodyBytes, IReadOnlyList<ReplaySeriesResult> Series);
 
 /// <summary>
-/// Offline replay (decision A39): runs a recorded or generated trace through the agent's own
+/// Offline replay: runs a recorded or generated trace through the agent's own
 /// stages (<see cref="SeriesPipeline"/>, <see cref="BatchAssembler"/>, <see cref="RawBatchAssembler"/>) in
 /// flush windows, as <c>mock-feed</c> does, but without a backend. Every sealed stream is decoded and
 /// reconstructed with <see cref="SignalReconstructor"/>, the implementation the backend uses, and the

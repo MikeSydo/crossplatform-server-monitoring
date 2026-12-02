@@ -9,7 +9,7 @@ using Monitoring.Shared.Protocol;
 
 namespace Monitoring.Tests.Unit.Agent;
 
-/// <summary>The raw agent mode, baseline level 2 on real data (decision A38).</summary>
+/// <summary>The raw agent mode, baseline level 2 on real data.</summary>
 public class RawModeTests
 {
     private const long Start = 1_760_000_000;

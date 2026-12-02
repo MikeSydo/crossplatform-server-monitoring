@@ -1,11 +1,11 @@
 """Pure calculations of the traffic analysis (bytes the agent sends, X next to Y). No database, no files.
 
-Input is the CSV written by `Monitoring.Agent replay` (decision A39): one row per trace, configuration, and
+Input is the CSV written by `Monitoring.Agent replay`: one row per trace, configuration, and
 metric with byte counters and reconstruction error sums. Rows of several traces (the segments of a live run,
 or the seeds of a dataset) are added up per group before anything is derived, so a group is reported as one
 long trace.
 
-Definitions follow COURSEWORK_CONTEXT.md part B:
+Definitions of the traffic analysis:
   level 1  JSON array of {"t":..,"v":..} objects (estimate from the trace)
   level 2  raw binary, 16 bytes per point, in the same envelope (baseline)
   level 3  Gorilla without a lossy filter (Y = 0)
@@ -191,7 +191,7 @@ def fleet_table(levels: pd.DataFrame, group: list[str], hosts: int) -> pd.DataFr
 
 def results_log_markdown(series: pd.DataFrame, configs: pd.DataFrame, group: list[str], label: dict[tuple, str],
                          flush_seconds: int, setting: str, date: str, analysis: str) -> str:
-    """Rows of the GOAL.md Results log: one per group, metric, and filter, and one per group and filter
+    """Rows of the Result_Log.md tables: one per group, metric, and filter, and one per group and filter
     over all metrics. X full body is the metric's share of the HTTP body against its raw share."""
     lines = [
         "| Date | Analysis | Trace | Metric | Filter | Epsilon | X streams only | X full body | Y_max | Y_norm | Notes |",

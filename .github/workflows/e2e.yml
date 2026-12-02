@@ -1,4 +1,4 @@
-# End-to-end test on fresh GitHub-hosted runners (task 2.12). Every run creates its environment
+# End-to-end test on fresh GitHub-hosted runners. Every run creates its environment
 # (database, backend, agent) on the runner and the runner is destroyed afterwards.
 #
 # - linux:   unit and backend tests, the mock analytics sweep with report.py, and the Ubuntu agent

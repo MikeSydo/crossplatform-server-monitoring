@@ -7,7 +7,7 @@ using Monitoring.Shared.Protocol;
 
 namespace Monitoring.Tests.Unit.Agent;
 
-/// <summary>Offline replay (decision A39): the same bytes as mock-feed and the error bound for every configuration.</summary>
+/// <summary>Offline replay: the same bytes as mock-feed and the error bound for every configuration.</summary>
 public class TraceReplayTests
 {
     private const long Start = 1_760_000_000;

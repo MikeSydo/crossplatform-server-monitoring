@@ -1,4 +1,4 @@
-"""Dataset sweep without a backend (decision A39).
+"""Dataset sweep without a backend.
 
 For every profile (idle, load, mixed) and seed:
 1. mock-feed --export-only writes the deterministic 1 Hz trace to analytics/datasets/mock-<profile>-seed<seed>/
@@ -8,7 +8,7 @@ For every profile (idle, load, mixed) and seed:
    every epsilon level and flush interval, with the agent's and the backend's own code, and writes
    analytics/results/traffic/<sweep>/replay-<profile>-seed<seed>.csv.
 
-dataset_report.py turns a sweep into tables, plots, and Results log rows. A 30-day trace has about 13 million
+dataset_report.py turns a sweep into tables, plots, and rows for Result_Log.md. A 30-day trace has about 13 million
 points per profile; generation and replay take a few minutes each.
 """
 

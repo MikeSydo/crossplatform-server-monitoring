@@ -2,7 +2,7 @@ using Monitoring.Shared.Metrics;
 
 namespace Monitoring.Agent.Mock;
 
-/// <summary>Load profile of a mock trace (decision A40).</summary>
+/// <summary>Load profile of a mock trace.</summary>
 public enum MockProfile
 {
     /// <summary>The original trace: plateaus, spikes, drift, and bursts. Unchanged, so earlier results stay reproducible.</summary>

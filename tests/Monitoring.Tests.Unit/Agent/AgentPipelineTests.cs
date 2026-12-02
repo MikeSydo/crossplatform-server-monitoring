@@ -10,7 +10,7 @@ using Monitoring.Shared.Reconstruction;
 
 namespace Monitoring.Tests.Unit.Agent;
 
-/// <summary>The timer-free agent pipeline: routing, flushing, idle heartbeat, and trace recording (tasks 2.4, 2.5, 2.10).</summary>
+/// <summary>The timer-free agent pipeline: routing, flushing, idle heartbeat, and trace recording.</summary>
 public class AgentPipelineTests
 {
     private const long Start = 1_760_000_000;

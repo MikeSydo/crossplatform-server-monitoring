@@ -1,5 +1,5 @@
-# Test stack for task 2.12: its own database, the backend in Development (open host endpoints,
-# decision A9), and a Linux agent on Ubuntu 24.04 that enrolls itself on first start.
+# Test stack for the end-to-end agent check: its own database, the backend in Development (open host
+# endpoints), and a Linux agent on Ubuntu 24.04 that enrolls itself on first start.
 #
 #   docker compose -f docker-compose.yml -f docker-compose.test.yml up --build -d
 #   docker compose -f docker-compose.yml -f docker-compose.test.yml down        (add -v to wipe the test data)

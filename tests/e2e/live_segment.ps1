@@ -1,4 +1,4 @@
-# One segment of the live run on a Windows runner (decision A41).
+# One segment of the live run on a Windows runner.
 #
 # Expects PostgreSQL 17 with TimescaleDB and the database "monitoring" (see the live workflow), and a
 # Release build. Starts the backend natively, enrolls two agents on this host (raw = baseline level 2,

@@ -7,7 +7,7 @@ using Monitoring.Shared.Protocol;
 
 namespace Monitoring.Tests.Unit.Agent;
 
-/// <summary>Backoff and the response handling of the outbox sender (task 2.5).</summary>
+/// <summary>Backoff and the response handling of the outbox sender.</summary>
 public class TransportTests
 {
     [Fact]

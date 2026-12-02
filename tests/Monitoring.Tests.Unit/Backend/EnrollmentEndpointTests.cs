@@ -9,7 +9,7 @@ using Monitoring.Shared.Metrics;
 
 namespace Monitoring.Tests.Unit.Backend;
 
-/// <summary>Host creation, enrollment, re-enrollment, and secret handling (tasks 2.8 and 2.11).</summary>
+/// <summary>Host creation, enrollment, re-enrollment, and secret handling.</summary>
 [Collection(BackendCollection.Name)]
 public class EnrollmentEndpointTests(BackendFixture backend)
 {

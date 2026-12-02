@@ -1,4 +1,4 @@
-"""Report of the live run on real runners (decision A41): the artifacts of .github/workflows/live.yml.
+"""Report of the live run on real runners: the artifacts of .github/workflows/live.yml.
 
 Each segment directory (live-<os>-seg<N>/) holds segment.csv, activities.csv, and for each agent (raw and swing,
 side by side on the same host): <variant>-trace.csv (its own 1 Hz trace), <variant>-batches.csv (every batch

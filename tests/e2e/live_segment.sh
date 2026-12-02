@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One segment of the live run on a Linux runner (decision A41).
+# One segment of the live run on a Linux runner.
 #
 # Starts the database and the backend (docker-compose.test.yml, Development), enrolls two native agents
 # on this host (raw = baseline level 2, swing = the proposed pipeline), runs tests/e2e/load_profile.py for

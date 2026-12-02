@@ -1,4 +1,4 @@
-"""Report of a dataset sweep (replay_sweep.py): X next to Y per load profile, tables, plots, Results log rows.
+"""Report of a dataset sweep (replay_sweep.py): X next to Y per load profile, tables, plots, rows for Result_Log.md.
 
 Writes analytics/results/traffic/<sweep>/report/:
   levels.csv        bytes per day of one host for levels 1 to 4 and X against level 2 (reference configuration)
@@ -8,7 +8,7 @@ Writes analytics/results/traffic/<sweep>/report/:
   fleet.csv         the levels for a fleet of identical hosts (illustration)
   violations.csv    configurations whose error exceeds epsilon or whose reconstruction misses a point: must be empty
   db_check.csv      with --db-sweep: replayed bytes and counters against what the backend stored for the same runs
-  results_log.md    rows for the GOAL.md Results log
+  results_log.md    rows for the dataset table of Result_Log.md
   *.png             levels, tradeoff per profile, flush
 
 With --db-sweep, the sweep of run_sweep.py with that ID (for example the idle trace fed through the backend)

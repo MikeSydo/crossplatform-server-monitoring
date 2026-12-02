@@ -5,7 +5,7 @@ namespace Monitoring.Backend.Endpoints;
 public static class MetricEndpoints
 {
     /// <summary>
-    /// TODO(user-auth): open read endpoints for development (GOAL.md decision A35). Task 5.3 puts the group
+    /// TODO(user-auth): open read endpoints for development. User authentication puts the group
     /// behind the cookie scheme and the ViewerOrAdmin policy. Mapped only in Development.
     /// </summary>
     public static IEndpointRouteBuilder MapDevelopmentMetricEndpoints(this IEndpointRouteBuilder routes)

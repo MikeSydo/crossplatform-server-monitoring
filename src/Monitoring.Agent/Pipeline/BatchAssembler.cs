@@ -46,7 +46,7 @@ public static class BatchAssembler
         return body;
     }
 
-    /// <summary>Idle heartbeat (decision A12): the 37-byte header with series count 0.</summary>
+    /// <summary>Idle heartbeat: the 37-byte header with series count 0.</summary>
     public static byte[] SealEmpty(AlgorithmId algorithm, Guid hostId, Guid batchId)
     {
         var body = new byte[ProtocolConstants.HeaderSize];

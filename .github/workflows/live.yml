@@ -1,4 +1,4 @@
-# Live traffic run on fresh GitHub-hosted runners (decision A41).
+# Live traffic run on fresh GitHub-hosted runners.
 #
 # A GitHub-hosted job lasts at most 6 hours, so one day is a chain of segments: each segment is a job on a
 # new runner that starts the database and the backend, runs two agents side by side on the same host

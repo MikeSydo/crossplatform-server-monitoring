@@ -10,7 +10,7 @@ namespace Monitoring.Agent.Pipeline;
 /// The agent pipeline without timers: <see cref="Tick"/> runs stage S0 into one <see cref="SeriesPipeline"/>
 /// per metric kind (S1 to S3), and <see cref="Flush"/> seals the streams (S4) into the outbox (S5).
 /// The worker calls them from its 1 s timer, tests call them with simulated time. With the raw
-/// algorithm (decision A38) there is no filter and no encoder: the samples of a flush window are sealed
+/// algorithm there is no filter and no encoder: the samples of a flush window are sealed
 /// as 16-byte points, baseline level 2.
 /// </summary>
 public sealed class AgentPipeline : IDisposable
@@ -128,7 +128,7 @@ public sealed class AgentPipeline : IDisposable
 
     /// <summary>
     /// Seals the current streams into the outbox. If no series has a knot, nothing is sealed, unless no
-    /// batch was sealed for T_max: then an empty heartbeat batch is sealed (decision A12). Returns true
+    /// batch was sealed for T_max: then an empty heartbeat batch is sealed. Returns true
     /// when a batch was enqueued.
     /// </summary>
     public bool Flush(long timestamp)

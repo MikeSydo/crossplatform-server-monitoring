@@ -10,7 +10,7 @@ namespace Monitoring.Agent.Mock;
 /// <summary>
 /// <c>replay</c>: runs one trace CSV through every requested filter, epsilon, and flush interval with
 /// <see cref="TraceReplay"/> and writes one CSV row per configuration and metric. No backend is needed,
-/// so a month of 1 Hz data is covered in minutes (decision A39). The analysis scripts compute
+/// so a month of 1 Hz data is covered in minutes. The analysis scripts compute
 /// X and Y from these counters.
 /// </summary>
 public static class ReplayCommand
