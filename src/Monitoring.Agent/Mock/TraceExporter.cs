@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Monitoring.Shared.Metrics;
 
 namespace Monitoring.Agent.Mock;
@@ -12,7 +13,8 @@ public static class TraceExporter
         CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        await using var writer = new StreamWriter(path);
+        // A month of 1 Hz data is about 13 million lines, so the writer gets a large buffer.
+        await using var writer = new StreamWriter(path, append: false, new UTF8Encoding(false), bufferSize: 1 << 16);
         await writer.WriteLineAsync("metric,timestamp,value");
         foreach (var (kind, points) in traces)
         {

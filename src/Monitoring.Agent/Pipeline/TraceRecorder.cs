@@ -5,7 +5,7 @@ namespace Monitoring.Agent.Pipeline;
 
 /// <summary>
 /// Optional local recording of the raw 1 Hz samples (task 2.10), in the CSV format of the mock trace
-/// export, so phase 3 can compute the reconstruction error on real data. Lines are formatted on the stack
+/// export, so the traffic analysis can compute the reconstruction error on real data. Lines are formatted on the stack
 /// and written through the file stream's buffer, so recording does not allocate per sample.
 /// </summary>
 public sealed class TraceRecorder : IDisposable

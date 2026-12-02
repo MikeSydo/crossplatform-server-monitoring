@@ -6,6 +6,7 @@ using Monitoring.Backend.Endpoints;
 using Monitoring.Backend.Enrollment;
 using Monitoring.Backend.Hosts;
 using Monitoring.Backend.Ingest;
+using Monitoring.Backend.Metrics;
 using Npgsql;
 var builder = WebApplication.CreateBuilder(args);
 
@@ -22,6 +23,8 @@ builder.Services.AddSingleton<SampleWriter>();
 builder.Services.AddScoped<IngestService>();
 builder.Services.AddScoped<EnrollmentService>();
 builder.Services.AddScoped<HostService>();
+builder.Services.AddSingleton<HostQueryService>();
+builder.Services.AddSingleton<MetricQueryService>();
 
 builder.Services.AddMonitoringAuth();
 
@@ -50,14 +53,20 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+app.UseSpaFallback();
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
+app.MapHealthEndpoints();
 app.MapAgentEndpoints();
 if (app.Environment.IsDevelopment())
 {
     app.MapDevelopmentHostEndpoints();
+    app.MapDevelopmentHostReadEndpoints();
+    app.MapDevelopmentMetricEndpoints();
 }
 
 app.Run();

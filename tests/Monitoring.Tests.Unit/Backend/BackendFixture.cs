@@ -23,7 +23,11 @@ public sealed class BackendFixture : IAsyncLifetime
 
     public HttpClient Client { get; private set; } = null!;
 
+    public WebApplicationFactory<Program> Factory => _factory!;
+
     public NpgsqlDataSource DataSource => _dataSource!;
+
+    public string ConnectionString => _container.GetConnectionString();
 
     /// <summary>Every log message the backend wrote, so tests can check that no secret was logged.</summary>
     public ConcurrentQueue<string> Logs { get; } = new();

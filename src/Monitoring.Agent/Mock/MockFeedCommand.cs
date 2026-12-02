@@ -24,11 +24,12 @@ public static class MockFeedCommand
     private const string Usage = """
         Usage: mock-feed [--server URL] [--name NAME] [--duration SECONDS]
                          [--flush SECONDS] [--seed N] [--start UNIX_SECONDS] [--out DIRECTORY]
-                         [--filter swing|deadband|gorilla]
+                         [--filter swing|deadband|gorilla] [--profile mixed|idle|load] [--export-only true|false]
                          [--epsilon-cpu E] [--epsilon-mem E] [--epsilon-disk E] [--epsilon-net E]
         Defaults: --server http://localhost:5103, name mock-s<seed>-<UTC time>, 3600 s, 30 s, seed 42,
-                  start 1760000000, out analytics/results/traces, filter swing, epsilon 0.5 (cpu), 0.1 (mem),
-                  0.05 (disk), 1000 (net). The epsilon defaults are development placeholders.
+                  start 1760000000, out analytics/results/traces, filter swing, profile mixed, epsilon 0.5 (cpu),
+                  0.1 (mem), 0.05 (disk), 1000 (net). The epsilon defaults are development placeholders.
+                  --export-only true writes the trace CSV and sends nothing, so no backend is needed.
                   The hosts are named <name>-raw and <name>-<filter>. The backend must run in Development.
         """;
 
@@ -40,14 +41,18 @@ public static class MockFeedCommand
             return 2;
         }
 
-        var generator = new MockTraceGenerator(options.Seed);
+        var generator = new MockTraceGenerator(options.Seed, options.Profile);
         var traces = MockTraceGenerator.Kinds
             .Select(kind => (Kind: kind, Points: generator.Generate(kind, options.Start, options.Duration)))
             .ToArray();
 
-        var file = Path.Combine(options.OutDirectory, $"mock-seed{options.Seed}-start{options.Start}-{options.Duration}s.csv");
+        var file = Path.Combine(options.OutDirectory, TraceFileName(options.Profile, options.Seed, options.Start, options.Duration));
         await TraceExporter.ExportAsync(file, traces, cancellationToken);
         Console.WriteLine($"Exported {traces.Sum(t => t.Points.Length)} points to {file}");
+        if (options.ExportOnly)
+        {
+            return 0;
+        }
 
         using var http = new HttpClient();
         http.BaseAddress = new Uri(options.Server);
@@ -73,6 +78,11 @@ public static class MockFeedCommand
             options.Duration, options.Flush, traces, cancellationToken);
         return await ReportAsync($"Optimized ({options.Filter})", optimized) ? 0 : 1;
     }
+
+    /// <summary>The mixed profile keeps its original name, so earlier sweep manifests still find their traces.</summary>
+    public static string TraceFileName(MockProfile profile, int seed, long start, int duration) => profile == MockProfile.Mixed
+        ? $"mock-seed{seed}-start{start}-{duration}s.csv"
+        : $"mock-{profile.ToString().ToLowerInvariant()}-seed{seed}-start{start}-{duration}s.csv";
 
     /// <summary>Sends the traces as consecutive flush windows, oldest first, and stops at the first batch that is not accepted.</summary>
     public static async Task<FeedResult> FeedAsync(
@@ -254,7 +264,9 @@ public static class MockFeedCommand
             DefaultStart,
             Path.Combine("analytics", "results", "traces"), 
             AlgorithmId.Swing, 
-            MockEpsilons.Default);
+            MockEpsilons.Default,
+            MockProfile.Mixed,
+            false);
         
         if (args.Length % 2 != 0)
         {
@@ -274,7 +286,10 @@ public static class MockFeedCommand
                 "--start" when long.TryParse(value, CultureInfo.InvariantCulture, out var start) && start >= 0 =>
                     options with { Start = start },
                 "--out" => options with { OutDirectory = value },
-                "--filter" when FilterFactory.TryParse(value, out var filter) => options with { Filter = filter },
+                "--filter" when FilterFactory.TryParse(value, out var filter) && filter != AlgorithmId.Raw =>
+                    options with { Filter = filter },
+                "--profile" when MockTraceGenerator.TryParseProfile(value, out var profile) => options with { Profile = profile },
+                "--export-only" when bool.TryParse(value, out var exportOnly) => options with { ExportOnly = exportOnly },
                 "--epsilon-cpu" when TryEpsilon(value, out var e) => options with { Epsilons = options.Epsilons with { Cpu = e } },
                 "--epsilon-mem" when TryEpsilon(value, out var e) => options with { Epsilons = options.Epsilons with { Mem = e } },
                 "--epsilon-disk" when TryEpsilon(value, out var e) => options with { Epsilons = options.Epsilons with { Disk = e } },
@@ -308,7 +323,9 @@ public static class MockFeedCommand
         long Start,
         string OutDirectory,
         AlgorithmId Filter,
-        MockEpsilons Epsilons);
+        MockEpsilons Epsilons,
+        MockProfile Profile,
+        bool ExportOnly);
 }
 
 /// <summary>Error bound per metric, in the unit of the metric: percent for CPU, memory, and disk,

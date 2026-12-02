@@ -1,4 +1,4 @@
-using Monitoring.Agent.Mock;
+using Monitoring.Agent.Pipeline;
 using Monitoring.Shared.Metrics;
 using Monitoring.Shared.Protocol;
 using Monitoring.Tests.Unit.Gorilla;

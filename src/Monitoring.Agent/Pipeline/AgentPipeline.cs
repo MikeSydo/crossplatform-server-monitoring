@@ -9,7 +9,9 @@ namespace Monitoring.Agent.Pipeline;
 /// <summary>
 /// The agent pipeline without timers: <see cref="Tick"/> runs stage S0 into one <see cref="SeriesPipeline"/>
 /// per metric kind (S1 to S3), and <see cref="Flush"/> seals the streams (S4) into the outbox (S5).
-/// The worker calls them from its 1 s timer, tests call them with simulated time.
+/// The worker calls them from its 1 s timer, tests call them with simulated time. With the raw
+/// algorithm (decision A38) there is no filter and no encoder: the samples of a flush window are sealed
+/// as 16-byte points, baseline level 2.
 /// </summary>
 public sealed class AgentPipeline : IDisposable
 {
@@ -29,6 +31,7 @@ public sealed class AgentPipeline : IDisposable
     private readonly TraceRecorder? _trace;
     private readonly ILogger _logger;
     private readonly SeriesPipeline[] _series;
+    private readonly RawSeries[]? _raw;
     private readonly int[] _failures;
     private long _lastSealTime;
     private bool _started;
@@ -55,6 +58,13 @@ public sealed class AgentPipeline : IDisposable
         _trace = trace;
         _logger = logger;
         _failures = new int[collectors.Count];
+
+        if (algorithm == AlgorithmId.Raw)
+        {
+            _series = [];
+            _raw = Kinds.Select(kind => new RawSeries(kind)).ToArray();
+            return;
+        }
 
         // Each series owns its filter, epsilon, anchor policy, and encoder (TELEMETRY_PIPELINE.md section 1).
         _series = Kinds.Select(kind => new SeriesPipeline(kind, FilterFactory.Create(algorithm, epsilonFor(kind)))).ToArray();
@@ -97,11 +107,21 @@ public sealed class AgentPipeline : IDisposable
             foreach (var sample in samples[..count])
             {
                 var index = (int)sample.Kind - 1;
-                if ((uint)index < (uint)_series.Length)
+                if ((uint)index >= (uint)Kinds.Length)
+                {
+                    continue;
+                }
+
+                if (_raw is not null)
+                {
+                    _raw[index].Add(new MetricPoint(timestamp, sample.Value));
+                }
+                else
                 {
                     _series[index].Add(new MetricPoint(timestamp, sample.Value));
-                    _trace?.Record(sample.Kind, timestamp, sample.Value);
                 }
+
+                _trace?.Record(sample.Kind, timestamp, sample.Value);
             }
         }
     }
@@ -114,7 +134,9 @@ public sealed class AgentPipeline : IDisposable
     public bool Flush(long timestamp)
     {
         _trace?.Flush();
-        var body = BatchAssembler.Seal(_algorithm, _hostId, Guid.CreateVersion7(), _series);
+        var body = _raw is null
+            ? BatchAssembler.Seal(_algorithm, _hostId, Guid.CreateVersion7(), _series)
+            : SealRaw();
         if (body is null && _started && timestamp - _lastSealTime >= AnchorPolicy.TMaxSeconds)
         {
             body = BatchAssembler.SealEmpty(_algorithm, _hostId, Guid.CreateVersion7());
@@ -147,11 +169,51 @@ public sealed class AgentPipeline : IDisposable
         Flush(timestamp);
     }
 
+    private byte[]? SealRaw()
+    {
+        var raw = _raw!;
+        if (raw.All(series => series.Points.Count == 0))
+        {
+            return null;
+        }
+
+        var window = raw.Select(series => (series.Kind, new ReadOnlyMemory<MetricPoint>([.. series.Points]))).ToArray();
+        foreach (var series in raw)
+        {
+            series.Points.Clear();
+        }
+
+        return RawBatchAssembler.Build(_hostId, Guid.CreateVersion7(), window);
+    }
+
     public void Dispose()
     {
         foreach (var series in _series)
         {
             series.Dispose();
         }
+    }
+}
+
+/// <summary>The samples of one series in the current flush window, for the raw algorithm.</summary>
+internal sealed class RawSeries(MetricKind kind)
+{
+    // Room for a 30 s flush, so the list normally never grows.
+    public List<MetricPoint> Points { get; } = new(64);
+
+    public MetricKind Kind { get; } = kind;
+
+    private long _lastTimestamp = long.MinValue;
+
+    /// <summary>Same rule as <see cref="SeriesPipeline.Add"/>: a value the backend would reject, or a clock that did not advance, yields no sample.</summary>
+    public void Add(in MetricPoint sample)
+    {
+        if (!double.IsFinite(sample.Value) || sample.Timestamp <= _lastTimestamp)
+        {
+            return;
+        }
+
+        Points.Add(sample);
+        _lastTimestamp = sample.Timestamp;
     }
 }

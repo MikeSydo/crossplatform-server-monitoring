@@ -1,0 +1,212 @@
+# Live traffic run on fresh GitHub-hosted runners (decision A41).
+#
+# A GitHub-hosted job lasts at most 6 hours, so one day is a chain of segments: each segment is a job on a
+# new runner that starts the database and the backend, runs two agents side by side on the same host
+# (raw = baseline level 2, swing = the proposed pipeline, so both see the same signal), applies the
+# segment's load profile with tests/e2e/load_profile.py, and uploads what the backend stored together
+# with each agent's own 1 Hz trace. Linux and Windows chains run in parallel; the segments of one OS run
+# one after another. The last job joins every segment and runs analytics/live_report.py.
+#
+# - workflow_dispatch: the full run, by default 5 segments of 290 minutes (idle, load, idle, load, idle).
+#   GitHub only dispatches workflows that exist on the default branch.
+# - pull_request labeled live-smoke: 2 segments of 10 minutes, to check the chain end to end.
+name: live
+
+on:
+  workflow_dispatch:
+    inputs:
+      profiles:
+        description: Load profile of each segment in order (idle or load), comma-separated
+        default: idle,load,idle,load,idle
+      minutes:
+        description: Minutes of agent data per segment (a job lasts at most 6 h, keep it at 300 or less)
+        default: "290"
+      eps_cpu:
+        description: Swing epsilon for cpu.usage (percentage points)
+        default: "1"
+      eps_mem:
+        description: Swing epsilon for mem.used (percentage points)
+        default: "1"
+      eps_disk:
+        description: Swing epsilon for disk.used (percentage points)
+        default: "1"
+      eps_net:
+        description: Swing epsilon for net.rx and net.tx (bytes per second)
+        default: "50000"
+      download_url:
+        description: HTTP URL the load activities download from, at a limited rate (empty = the .NET SDK on the Microsoft CDN)
+        default: ""
+  pull_request:
+    types: [labeled, synchronize]
+
+concurrency:
+  group: live-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  plan:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'live-smoke')
+    runs-on: ubuntu-24.04
+    outputs:
+      segments: ${{ steps.plan.outputs.segments }}
+      minutes: ${{ steps.plan.outputs.minutes }}
+    steps:
+      - id: plan
+        env:
+          PROFILES: ${{ github.event_name == 'pull_request' && 'idle,load' || inputs.profiles }}
+          MINUTES: ${{ github.event_name == 'pull_request' && '10' || inputs.minutes }}
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
+          import json, os
+          profiles = [p.strip() for p in os.environ["PROFILES"].split(",") if p.strip()]
+          minutes = float(os.environ["MINUTES"])
+          assert profiles and all(p in ("idle", "load") for p in profiles), "profiles must be idle or load"
+          assert 1 <= minutes <= 300, "minutes must be between 1 and 300"
+          print("segments=" + json.dumps([{"segment": i + 1, "profile": p} for i, p in enumerate(profiles)]))
+          print(f"minutes={minutes:g}")
+          EOF
+
+  linux:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.segments) }}
+    env:
+      SEGMENT: ${{ matrix.segment }}
+      PROFILE: ${{ matrix.profile }}
+      MINUTES: ${{ needs.plan.outputs.minutes }}
+      OUT_DIR: live-out
+      EPS_CPU: ${{ inputs.eps_cpu || '1' }}
+      EPS_MEM: ${{ inputs.eps_mem || '1' }}
+      EPS_DISK: ${{ inputs.eps_disk || '1' }}
+      EPS_NET: ${{ inputs.eps_net || '50000' }}
+      DOWNLOAD_URL: ${{ inputs.download_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: dotnet build server-monitoring.sln -c Release -warnaserror
+
+      - name: Segment
+        run: bash tests/e2e/live_segment.sh
+
+      - name: Upload the segment
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-linux-seg${{ matrix.segment }}
+          path: live-out/
+          if-no-files-found: ignore
+
+  windows:
+    needs: plan
+    runs-on: windows-2025
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.segments) }}
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      # The runner image ships PostgreSQL 17 with these documented local credentials.
+      PGUSER: postgres
+      PGPASSWORD: root
+      SEGMENT: ${{ matrix.segment }}
+      PROFILE: ${{ matrix.profile }}
+      MINUTES: ${{ needs.plan.outputs.minutes }}
+      OUT_DIR: live-out
+      EPS_CPU: ${{ inputs.eps_cpu || '1' }}
+      EPS_MEM: ${{ inputs.eps_mem || '1' }}
+      EPS_DISK: ${{ inputs.eps_disk || '1' }}
+      EPS_NET: ${{ inputs.eps_net || '50000' }}
+      DOWNLOAD_URL: ${{ inputs.download_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build
+        run: dotnet build server-monitoring.sln -c Release -warnaserror
+
+      - name: Install TimescaleDB 2.22.1 into the runner's PostgreSQL 17
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download 2.22.1 --repo timescale/timescaledb --pattern 'timescaledb-postgresql-17-windows-amd64.zip' --dir $env:RUNNER_TEMP
+          Expand-Archive "$env:RUNNER_TEMP\timescaledb-postgresql-17-windows-amd64.zip" "$env:RUNNER_TEMP\timescaledb"
+          Get-ChildItem "$env:RUNNER_TEMP\timescaledb" -Recurse -Filter *.dll | Copy-Item -Destination "$env:PGROOT\lib"
+          Get-ChildItem "$env:RUNNER_TEMP\timescaledb" -Recurse -Include *.control, *.sql | Copy-Item -Destination "$env:PGROOT\share\extension"
+          Add-Content "$env:PGDATA\postgresql.conf" "`nshared_preload_libraries = 'timescaledb'`ntimescaledb.telemetry_level = off"
+          Set-Service postgresql-x64-17 -StartupType Manual
+          Start-Service postgresql-x64-17
+          & "$env:PGBIN\psql" -h 127.0.0.1 -c "CREATE DATABASE monitoring"
+          & "$env:PGBIN\psql" -h 127.0.0.1 -d monitoring -c "CREATE EXTENSION IF NOT EXISTS timescaledb"
+
+      - name: Segment
+        run: ./tests/e2e/live_segment.ps1
+
+      - name: Upload the segment
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-windows-seg${{ matrix.segment }}
+          path: live-out/
+          if-no-files-found: ignore
+
+  report:
+    needs: [plan, linux, windows]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build the agent (offline replay)
+        run: dotnet build src/Monitoring.Agent -c Release -warnaserror
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: live-*-seg*
+          path: live-artifacts
+
+      - name: Live report
+        run: |
+          pip install -r analytics/requirements.txt
+          python analytics/live_report.py --artifacts live-artifacts --out live-report --configuration Release
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-report
+          path: live-report/
+          if-no-files-found: ignore

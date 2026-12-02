@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using Monitoring.Shared.Protocol;
 
 namespace Monitoring.Agent.Transport;
 
@@ -26,6 +27,12 @@ public sealed class BatchSender(HttpClient http, string token)
 {
     public const string OptimizedPath = "/api/agent/batches";
     public const string RawPath = "/api/agent/batches/raw";
+
+    /// <summary>The ingest route of a sealed body: raw-binary batches (algorithm 0) go to the baseline endpoint.</summary>
+    public static string PathFor(ReadOnlySpan<byte> body) =>
+        BatchHeader.TryRead(body, out var header) == EnvelopeError.None && header.Algorithm == AlgorithmId.Raw
+            ? RawPath
+            : OptimizedPath;
 
     /// <summary>Replaced after re-enrollment, so queued batches go out with the new token.</summary>
     public string Token { get; set; } = token;
