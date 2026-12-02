@@ -26,7 +26,7 @@ CONFIG = ["flush_seconds", "filter", "setting"]
 LEVELS = {"json": "level 1 (JSON)", "raw": "level 2 (raw binary)", "gorilla": "level 3 (Gorilla)",
           "swing": "level 4 (Swing + Gorilla)", "deadband": "level 4 (Deadband + Gorilla)"}
 ADDITIVE = ["raw_points", "knots", "anchors", "sections", "stream_bytes", "json_bytes",
-            "error_sum", "error_sum_squares", "compared", "missing", "extra"]
+            "error_sum", "error_sum_squares", "compared", "missing", "extra", "filled"]
 
 
 def setting_label(filter_name: str, epsilon_percent: float) -> str:
@@ -38,6 +38,9 @@ def setting_label(filter_name: str, epsilon_percent: float) -> str:
 
 def prepare(replay: pd.DataFrame) -> pd.DataFrame:
     replay = replay.copy()
+    if "filled" not in replay:
+        # Seconds the reconstruction filled inside a missed tick; replays written before this column had none.
+        replay["filled"] = 0
     replay["setting"] = [setting_label(f, p) for f, p in zip(replay["filter"], replay["epsilon_percent"])]
     return replay
 

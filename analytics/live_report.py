@@ -20,6 +20,7 @@ copies the traces as gzip to <out>/datasets/live/<os>-<variant>/ for analytics/d
 from __future__ import annotations
 
 import argparse
+import bisect
 import datetime as dt
 import gzip
 import shutil
@@ -37,6 +38,8 @@ from metrics import error_metrics
 from replay_sweep import replay_command
 
 GROUP = ["os", "profile"]
+# Samples at most this far apart belong to one run: the second between them is a missed tick, not a gap.
+MISSED_TICK_SECONDS = 2
 NET_KINDS = (4, 5)
 
 
@@ -84,8 +87,24 @@ def measured_segment(directory: Path, info: dict) -> tuple[dict, list[dict]]:
         # Samples after the last stored point belong to the open segment that was never sent.
         covered = original[original["timestamp"] <= stored["timestamp"].max()]
         result = error_metrics(covered, stored)
+        result["extra"], result["filled"] = split_unmatched(covered["timestamp"], stored["timestamp"])
         errors.append({**info, "metric": METRIC_CODES[metric], "epsilon": float(epsilons.get(metric, np.nan)), **result})
     return row, errors
+
+
+def split_unmatched(trace_times: pd.Series, stored_times: pd.Series) -> tuple[int, int]:
+    """Stored seconds without a trace sample: filled when they lie inside a missed tick (the backend reconstructs
+    that second between the knots around it, as designed), extra otherwise. Returns (extra, filled)."""
+    times = sorted(int(t) for t in trace_times)
+    present = set(times)
+    extra = filled = 0
+    for timestamp in (int(t) for t in stored_times if int(t) not in present):
+        index = bisect.bisect_left(times, timestamp)
+        if 0 < index < len(times) and times[index] - times[index - 1] <= MISSED_TICK_SECONDS:
+            filled += 1
+        else:
+            extra += 1
+    return extra, filled
 
 
 def live_epsilons(directory: Path) -> dict[str, float] | None:
@@ -126,7 +145,7 @@ def measured_table(rows: pd.DataFrame) -> pd.DataFrame:
 def measured_y_table(errors: pd.DataFrame) -> pd.DataFrame:
     weighted = errors.assign(abs_sum=errors["mae"] * errors["samples"], sq_sum=errors["rmse"] ** 2 * errors["samples"])
     table = weighted.groupby([*GROUP, "metric"], as_index=False).agg(
-        epsilon=("epsilon", "max"), samples=("samples", "sum"), missing=("missing", "sum"), extra=("extra", "sum"),
+        epsilon=("epsilon", "max"), samples=("samples", "sum"), missing=("missing", "sum"), extra=("extra", "sum"), filled=("filled", "sum"),
         y_max=("y_max", "max"), abs_sum=("abs_sum", "sum"), sq_sum=("sq_sum", "sum"), value_range=("value_range", "max"))
     table["mae"] = table["abs_sum"] / table["samples"]
     table["rmse"] = np.sqrt(table["sq_sum"] / table["samples"])

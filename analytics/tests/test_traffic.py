@@ -53,6 +53,10 @@ class TrafficTests(unittest.TestCase):
     def setUp(self) -> None:
         self.replay = pd.DataFrame(replay_rows("a") + replay_rows("b")).assign(profile="idle")
 
+    def test_old_replays_without_the_filled_column_still_load(self) -> None:
+        series, _ = traffic.summarize(self.replay, ["profile"])
+        self.assertTrue((series["filled"] == 0).all())
+
     def test_settings_name_the_epsilon_mode(self) -> None:
         self.assertEqual(traffic.setting_label("raw", np.nan), "-")
         self.assertEqual(traffic.setting_label("swing", 1.0), "1%")
@@ -152,14 +156,21 @@ class LiveReportTests(unittest.TestCase):
     def test_measured_y_combines_segments_and_checks_the_bound(self) -> None:
         errors = pd.DataFrame([
             {"os": "linux", "profile": "load", "metric": "cpu.usage", "epsilon": 1.0, "samples": 100, "missing": 0, "extra": 0,
-             "y_max": 0.9, "mae": 0.2, "rmse": 0.3, "value_range": 80.0},
+             "y_max": 0.9, "mae": 0.2, "rmse": 0.3, "value_range": 80.0, "filled": 1},
             {"os": "linux", "profile": "load", "metric": "cpu.usage", "epsilon": 1.0, "samples": 300, "missing": 0, "extra": 0,
-             "y_max": 1.2, "mae": 0.4, "rmse": 0.5, "value_range": 90.0},
+             "y_max": 1.2, "mae": 0.4, "rmse": 0.5, "value_range": 90.0, "filled": 0},
         ])
         table = live_report.measured_y_table(errors)
         self.assertAlmostEqual(table["mae"].iloc[0], (20 + 120) / 400)
         self.assertAlmostEqual(table["y_norm_percent"].iloc[0], 1.2 / 90 * 100)
         self.assertFalse(table["bound_ok"].iloc[0])
+        self.assertEqual(table["filled"].iloc[0], 1)
+
+    def test_a_reconstructed_second_inside_a_missed_tick_is_filled_not_extra(self) -> None:
+        trace = pd.Series([10, 11, 13, 14, 20])
+        # 12 lies in a missed tick (11 and 13 are 2 s apart); 17 lies in a gap (14 to 20); 25 is after the trace.
+        stored = pd.Series([10, 11, 12, 13, 14, 17, 20, 25])
+        self.assertEqual(live_report.split_unmatched(trace, stored), (2, 1))
 
 
 class LoadProfileTests(unittest.TestCase):

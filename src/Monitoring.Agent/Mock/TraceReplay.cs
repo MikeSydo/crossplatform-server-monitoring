@@ -1,4 +1,5 @@
 using Monitoring.Agent.Pipeline;
+using Monitoring.Shared.Filters;
 using Monitoring.Shared.Gorilla;
 using Monitoring.Shared.Metrics;
 using Monitoring.Shared.Protocol;
@@ -23,7 +24,8 @@ public sealed record ReplaySeriesResult(
     double ErrorSumOfSquares,
     long Compared,
     long Missing,
-    long Extra);
+    long Extra,
+    long Filled = 0);
 
 public sealed record ReplayResult(ReplayConfig Config, long Batches, long BodyBytes, IReadOnlyList<ReplaySeriesResult> Series);
 
@@ -168,7 +170,7 @@ public static class TraceReplay
     {
         private MetricPoint? _lastKnot;
         private int _cursor;
-        private long _rawPoints, _knots, _anchors, _sections, _streamBytes, _compared, _missing, _extra;
+        private long _rawPoints, _knots, _anchors, _sections, _streamBytes, _compared, _missing, _extra, _filled;
         private double _errorMax, _errorSum, _errorSumOfSquares;
 
         public void AddStream(AlgorithmId algorithm, SeriesPipeline pipeline, List<ReconstructedSample> reconstructed)
@@ -199,7 +201,7 @@ public static class TraceReplay
 
         public ReplaySeriesResult ToResult(MetricKind kind, float epsilon) => new(
             kind, epsilon, _rawPoints, _knots, _anchors, _sections, _streamBytes,
-            _errorMax, _errorSum, _errorSumOfSquares, _compared, _missing + (trace.Length - _cursor), _extra);
+            _errorMax, _errorSum, _errorSumOfSquares, _compared, _missing + (trace.Length - _cursor), _extra, _filled);
 
         // Both sequences increase, so one pass matches every reconstructed point with the trace point of the same second.
         private void Compare(List<ReconstructedSample> reconstructed)
@@ -221,11 +223,20 @@ public static class TraceReplay
                     _compared++;
                     _cursor++;
                 }
+                else if (InsideMissedTick())
+                {
+                    // A missed tick is not a gap, so the reconstruction fills that second; there is no sample to compare with.
+                    _filled++;
+                }
                 else
                 {
                     _extra++;
                 }
             }
         }
+
+        // The cursor stands on the first trace point after the timestamp.
+        private bool InsideMissedTick() =>
+            _cursor > 0 && _cursor < trace.Length && !AnchorPolicy.IsGap(trace[_cursor - 1].Timestamp, trace[_cursor].Timestamp);
     }
 }

@@ -117,6 +117,35 @@ public class TraceReplayTests
         }
     }
 
+    // Real agents miss a tick now and then (two samples 2 s apart). That is not a gap, so the backend
+    // reconstructs the missing second; the replay counts it as filled, never as an extra point.
+    [Theory]
+    [InlineData(AlgorithmId.Swing)]
+    [InlineData(AlgorithmId.Deadband)]
+    [InlineData(AlgorithmId.Gorilla)]
+    public void MissedTick_IsFilledByTheReconstruction_NotCountedAsExtra(AlgorithmId algorithm)
+    {
+        var full = Trace(MockProfile.Load, seed: 3, duration: 3600);
+        var missed = new HashSet<long> { Start + 500, Start + 1234, Start + 2900 };
+        var traces = full
+            .Select(t => (t.Kind, t.Points.Where(p => !missed.Contains(p.Timestamp)).ToArray()))
+            .ToArray();
+        var epsilons = algorithm == AlgorithmId.Gorilla ? new MockEpsilons(0, 0, 0, 0) : ReplayCommand.EpsilonsFor(1, traces);
+
+        var result = TraceReplay.Run(new ReplayConfig(algorithm, 30, 1, epsilons), traces, Start);
+
+        Assert.All(result.Series, series =>
+        {
+            var points = traces.Single(t => t.Kind == series.Kind).Item2;
+            var filledSeconds = missed.Count(t => points.Any(p => p.Timestamp == t - 1) && points.Any(p => p.Timestamp == t + 1));
+            Assert.Equal(points.Length, series.Compared);
+            Assert.Equal(0, series.Missing);
+            Assert.Equal(0, series.Extra);
+            Assert.Equal(filledSeconds, series.Filled);
+            Assert.True(series.ErrorMax <= series.Epsilon);
+        });
+    }
+
     [Fact]
     public void EpsilonPercent_IsAShareOfTheRange_RoundedToFloat32_WithTheSmallerNetworkRange()
     {

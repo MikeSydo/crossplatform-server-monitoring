@@ -28,7 +28,7 @@ public static class ReplayCommand
 
     private const string Header =
         "trace,filter,flush_seconds,epsilon_percent,metric,epsilon,raw_points,knots,anchors,sections,stream_bytes,"
-        + "batches,body_bytes,json_bytes,error_max,error_sum,error_sum_squares,compared,missing,extra,"
+        + "batches,body_bytes,json_bytes,error_max,error_sum,error_sum_squares,compared,missing,extra,filled,"
         + "value_min,value_max,first_ts,last_ts";
 
     public static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken = default)
@@ -163,6 +163,7 @@ public static class ReplayCommand
                     Number(series.Compared),
                     Number(series.Missing),
                     Number(series.Extra),
+                    Number(series.Filled),
                     trace.Length > 0 ? Number(trace.Min(p => p.Value)) : "",
                     trace.Length > 0 ? Number(trace.Max(p => p.Value)) : "",
                     trace.Length > 0 ? Number(trace[0].Timestamp) : "",
