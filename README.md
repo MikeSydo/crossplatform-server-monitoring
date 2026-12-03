@@ -1,7 +1,6 @@
 # Cross-platform server monitoring with source-side telemetry reduction
 
-A monitoring system made of an agent installed on each server and a central web application, in the spirit of
-Jenkins: a controller with a web UI and enrolled agents. The agent collects CPU, memory, disk, and network metrics on
+A monitoring system made of an agent installed on each server and a central web application: a controller with a web UI and enrolled agents. The agent collects CPU, memory, disk, and network metrics on
 Linux and Windows once per second, **reduces the telemetry on the server itself before sending it**, and the backend
 stores it in PostgreSQL with TimescaleDB and shows it in a web UI.
 
@@ -11,8 +10,7 @@ This project is the practical part of a coursework on telemetry reduction.
 
 - **Object of research:** the process of collecting and storing the telemetry of server hosts.
 - **Subject of research:** methods that reduce the volume of telemetry before it is transmitted.
-- **Goal:** show with measured numbers that the agent sends X % fewer bytes while the chart the server redraws never
-  differs from the real signal by more than Y.
+- **Goal:** show with measured numbers that the agent sends X % fewer bytes while the chart the server redraws never differs from the real signal by more than specified Y error.
 
 **The claim to prove.** Sending every metric once per second as raw binary costs 16 bytes per point, about 7.2 MB
 per server per day. The agent cuts that in two steps:
@@ -29,11 +27,14 @@ epsilon of the measured one. A reduction figure is only meaningful next to its e
 |---|---|---|---|---|---|
 | Dataset, 30 days | idle | 7.17 MB/day | 0.86 MB/day | 88.0 % | 1 % of the range |
 | Dataset, 30 days | load | 7.17 MB/day | 1.85 MB/day | 74.3 % | 1 % of the range |
-| Live Linux, 10-minute check | load | 7.21 MB/day | 1.79 MB/day | 75.3 % | 1 % of the range |
-| Live Windows, 10-minute check | load | 7.21 MB/day | 1.82 MB/day | 74.8 % | 1 % of the range |
+| Live Linux, 24 hours | idle | 7.21 MB/day | 1.74 MB/day | 75.9 % | 1 % of the range |
+| Live Linux, 24 hours | load | 7.21 MB/day | 0.99 MB/day | 86.3 % | 1 % of the range |
+| Live Windows, 24 hours | idle | 7.21 MB/day | 0.72 MB/day | 90.0 % | 1 % of the range |
+| Live Windows, 24 hours | load | 7.21 MB/day | 0.90 MB/day | 87.5 % | 1 % of the range |
 
-All tables, per metric and per configuration, are in [`Result_Log.md`](Result_Log.md). The day-long run on real
-servers replaces the 10-minute checks.
+The live rows come from a day-long run on real GitHub-hosted Linux and Windows servers. Measured directly between a
+raw and a swing agent on the same server, the swing agent sent 88 to 93 % fewer bytes. All tables, per metric and
+per configuration, are in [`Result_Log.md`](Result_Log.md).
 
 ## Documentation
 
@@ -67,8 +68,6 @@ servers replaces the 10-minute checks.
 | .NET 10 SDK | building and running the backend and the agent locally |
 | Node.js 24 | running the web UI locally |
 | Python 3.12 or newer | the traffic analysis only (`analytics/`) |
-
-Commands that are the same in every shell are given once. Where PowerShell and bash differ, both are given.
 
 ### 1. Configure the database credentials
 

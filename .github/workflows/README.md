@@ -163,7 +163,8 @@ The report folder holds:
 
 Then:
 1. Copy `datasets/live/` into `analytics/datasets/live/` and commit the traces.
-2. Paste the rows of `results_log.md` into `Result_Log.md`, replacing the 10-minute check rows.
+2. Paste the rows of `results_log.md` into the Linux and Windows tables of `Result_Log.md`, replacing the rows of
+   the previous run, and update the summary tables there and in `README.md`.
 
 ## When something fails
 

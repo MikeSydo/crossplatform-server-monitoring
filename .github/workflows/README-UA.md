@@ -167,7 +167,8 @@ python analytics/live_report.py --artifacts live-artifacts --out analytics/resul
 
 Потім:
 1. Скопіюйте `datasets/live/` в `analytics/datasets/live/` і закомітьте трейси.
-2. Вставте рядки з `results_log.md` у `Result_Log.md` замість рядків 10-хвилинної перевірки.
+2. Вставте рядки з `results_log.md` у таблиці Linux і Windows у `Result_Log.md` замість рядків попереднього прогону
+   й оновіть зведені таблиці там і в `README.md`.
 
 ## Якщо щось не працює
 
