@@ -3,9 +3,18 @@ import { LineChart } from '@mui/x-charts/LineChart';
 import type { MetricSeries } from '../api/types';
 import { tokens } from '../tokens';
 import { formatValue, metricTitle } from '../utils/format';
+import { axisLabel, dayTicks, tooltipLabel, type TimeRange } from '../utils/time';
+
+interface MetricChartProps {
+  series: MetricSeries;
+  /** The requested window: the x axis always spans it, also where there is no data. */
+  from: Date;
+  to: Date;
+  range: TimeRange;
+}
 
 /** One line per series. Points with a null value are gaps, and the line is not connected across them. */
-export function MetricChart({ series }: { series: MetricSeries }) {
+export function MetricChart({ series, from, to, range }: MetricChartProps) {
   const { mode } = useColorScheme();
   const t = mode === 'dark' ? tokens.dark : tokens.light;
   const isTx = series.kind === 'net.tx';
@@ -35,6 +44,11 @@ export function MetricChart({ series }: { series: MetricSeries }) {
               {
                 scaleType: 'time',
                 data: series.points.map((p) => new Date(p.ts)),
+                min: from,
+                max: to,
+                tickInterval: range.minutes > 1440 ? dayTicks(from, to) : 'auto',
+                valueFormatter: (value: Date, context) =>
+                  context.location === 'tick' ? axisLabel(value, range) : tooltipLabel(value),
                 tickLabelStyle: { fontSize: 11, fill: t.text2 },
               },
             ]}

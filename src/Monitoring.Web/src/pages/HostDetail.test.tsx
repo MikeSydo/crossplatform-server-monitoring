@@ -12,8 +12,10 @@ vi.mock('../api/hosts');
 vi.mock('../api/metrics');
 // The chart needs real layout. Its data handling is covered here through the stub.
 vi.mock('../components/MetricChart', () => ({
-  MetricChart: ({ series }: { series: MetricSeries }) => (
-    <div data-testid="chart">{`${series.kind}:${series.instance}:${series.points.length}`}</div>
+  MetricChart: ({ series, from, to }: { series: MetricSeries; from: Date; to: Date }) => (
+    <div data-testid="chart" data-span={to.getTime() - from.getTime()}>
+      {`${series.kind}:${series.instance}:${series.points.length}`}
+    </div>
   ),
 }));
 
@@ -130,6 +132,10 @@ describe('HostDetail', () => {
     await waitFor(() => {
       const last = vi.mocked(metricsApi.getMetricSeries).mock.calls.at(-1)![1];
       expect(last.to.getTime() - last.from.getTime()).toBe(6 * 60 * 60_000);
+    });
+    await waitFor(() => {
+      const spans = screen.getAllByTestId('chart').map((c) => Number(c.dataset.span));
+      expect(spans.every((span) => span === 6 * 60 * 60_000)).toBe(true);
     });
   });
 

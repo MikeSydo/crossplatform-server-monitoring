@@ -43,7 +43,7 @@ export function HostDetail() {
     return error ? <ErrorState message={error.message} onRetry={reload} /> : loading ? <LoadingState /> : null;
   }
 
-  const { host, latest, series } = data;
+  const { host, latest, series, from, to } = data;
   const isOffline = host.status === 'Offline';
   const isPending = host.status === 'Pending';
   const isArchived = host.status === 'Archived';
@@ -283,7 +283,7 @@ export function HostDetail() {
           <Grid container spacing={2}>
             {series.map((item) => (
               <Grid key={`${item.kind}|${item.instance}`} size={{ xs: 12, md: 6 }}>
-                <MetricChart series={item} />
+                <MetricChart series={item} from={from} to={to} range={data.range} />
               </Grid>
             ))}
           </Grid>
