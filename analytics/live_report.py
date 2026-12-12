@@ -186,7 +186,9 @@ def main() -> int:
     parser.add_argument("--setting", default="1%", help="reference epsilon: a percent of the range like the dataset, or abs for the live epsilons")
     parser.add_argument("--hosts", type=int, default=1000, help="fleet size of the illustration table")
     parser.add_argument("--configuration", default="Debug", help="agent build configuration for the replay")
+    parser.add_argument("--lang", default="en", choices=sorted(traffic_plots.TEXT), help="language of the figure labels")
     arguments = parser.parse_args()
+    traffic_plots.set_language(arguments.lang)
 
     directories = segments(arguments.artifacts)
     dll = agent_dll(arguments.configuration)
@@ -225,14 +227,14 @@ def main() -> int:
         traffic.results_log_markdown(series, configs, GROUP, labels, arguments.flush, arguments.setting, date, "live")
         + measured_markdown(measured, measured_y, date), encoding="utf-8")
 
-    traffic_plots.save(traffic_plots.plot_levels(levels, GROUP, f"Live: traffic of one host per day (flush {arguments.flush} s, {arguments.setting})"),
+    traffic_plots.save(traffic_plots.plot_levels(levels, GROUP, traffic_plots.title("levels", "live", flush=arguments.flush, setting=arguments.setting)),
                       out, "levels")
     for (os_name, profile), part in tables["tradeoff"].groupby(GROUP):
         gorilla = series[(series["os"] == os_name) & (series["profile"] == profile) & (series["filter"] == "gorilla")
                          & (series["flush_seconds"] == arguments.flush)]
-        traffic_plots.save(traffic_plots.plot_tradeoff(part, gorilla, f"Live {os_name} {profile}: X against Y (flush {arguments.flush} s)"),
+        traffic_plots.save(traffic_plots.plot_tradeoff(part, gorilla, traffic_plots.title("tradeoff", "live", group=f"{os_name} {profile}", flush=arguments.flush)),
                           out, f"tradeoff-{os_name}-{profile}")
-    traffic_plots.save(traffic_plots.plot_flush(tables["flush"], GROUP, f"Live: X against the flush interval ({arguments.setting})"), out, "flush")
+    traffic_plots.save(traffic_plots.plot_flush(tables["flush"], GROUP, traffic_plots.title("flush", "live", setting=arguments.setting)), out, "flush")
     copy_traces(directories, out)
 
     print(measured.to_string(index=False, float_format=lambda v: f"{v:,.1f}"))

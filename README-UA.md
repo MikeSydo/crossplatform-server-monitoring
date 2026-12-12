@@ -7,6 +7,31 @@
 на Linux і Windows, **скорочує телеметрію на самому сервері перед відправленням**, а бекенд зберігає її в PostgreSQL
 з TimescaleDB і показує у вебінтерфейсі.
 
+## Автор
+
+- **ПІБ:** Сидорук Михайло
+- **Група:** ФеІ-32с
+- **Керівник:** Патинко Андрій, доцент кафедри системного проектування
+- **Дата виконання:** 12.12.2026
+
+## Загальна інформація
+
+- **Тип проєкту:** вебзастосунок для моніторингу серверів з агентом, що встановлюється на кожен сервер
+- **Мови програмування:** C# (агент, бекенд, спільна бібліотека), TypeScript (вебінтерфейс), Python (аналіз трафіку)
+- **Фреймворки й бібліотеки:** .NET 10 Worker Service, ASP.NET Core Minimal API, Entity Framework Core, React, MUI,
+  PostgreSQL з TimescaleDB, SQLite (черга агента), xUnit, Vitest, matplotlib
+- **Розгортання:** Docker Compose; CI на GitHub Actions
+
+## Функціонал
+
+- Збирання метрик CPU, пам'яті, диска й мережі раз на секунду на Linux (`/proc`) і Windows (PDH)
+- Скорочення телеметрії на агенті: фільтр Swing або Deadband з гарантованою похибкою epsilon і кодек Gorilla
+- Пакети в бінарному форматі через HTTP POST раз на 10–30 с і локальна черга SQLite на випадок втрати мережі
+- Реєстрація агента одноразовим кодом і окремий токен для кожного хоста, відкликання токена
+- Відновлення сигналу 1 Гц на бекенді та зберігання в гіпертаблиці TimescaleDB
+- Вебінтерфейс: список хостів зі статусами, сторінка хоста з поточними значеннями й графіками, архівування та
+  видалення хоста
+
 ## Дослідження
 
 Цей проєкт є практичною частиною курсової роботи зі скорочення телеметрії.
@@ -30,15 +55,16 @@
 
 | Джерело | Профіль | Сирий бінарний | З конвеєром | Зекономлено трафіку | Найбільша похибка |
 |---|---|---|---|---|---|
-| Датасет, 30 днів | idle | 7,17 МБ/добу | 0,86 МБ/добу | 88,0 % | 1 % від діапазону |
-| Датасет, 30 днів | load | 7,17 МБ/добу | 1,85 МБ/добу | 74,3 % | 1 % від діапазону |
 | Live Linux, 24 години | idle | 7,21 МБ/добу | 1,74 МБ/добу | 75,9 % | 1 % від діапазону |
 | Live Linux, 24 години | load | 7,21 МБ/добу | 0,99 МБ/добу | 86,3 % | 1 % від діапазону |
 | Live Windows, 24 години | idle | 7,21 МБ/добу | 0,72 МБ/добу | 90,0 % | 1 % від діапазону |
 | Live Windows, 24 години | load | 7,21 МБ/добу | 0,90 МБ/добу | 87,5 % | 1 % від діапазону |
 
-Live-рядки отримано з добового прогону на реальних GitHub-hosted серверах Linux і Windows. При прямому вимірюванні
-між raw- і swing-агентом на тому самому сервері swing-агент надіслав на 88–93 % менше байтів. Усі таблиці, по кожній
+Live-рядки отримано з добового прогону на віртуальних машинах GitHub Actions (GitHub-hosted runners з 4 vCPU,
+16 ГБ пам'яті та SSD на 14 ГБ: `ubuntu-24.04` і `windows-2025`). При прямому вимірюванні між raw- і swing-агентом
+на тій самій машині swing-агент надіслав на 88–93 % менше байтів. Ці агенти працювали з абсолютними межами похибки
+(1 процентний пункт, 110000 Б/с), які на тихій машині ширші за 1 % діапазону; програвання трейсів із межами агентів
+відтворює виміряні байти з точністю до 0,1 процентного пункту. Усі таблиці, по кожній
 метриці й конфігурації, наведено в [`Result_Log.md`](Result_Log.md).
 
 ## Документація
@@ -48,7 +74,7 @@ Live-рядки отримано з добового прогону на реа�
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Складові системи, автентифікація агентів, ендпоінти, потоки даних, база даних, конфігурація |
 | [`TELEMETRY_PIPELINE.md`](TELEMETRY_PIPELINE.md) | Як агент скорочує свій трафік: збирання, фільтри, якорі, Gorilla, формат пакета і як бекенд відновлює сигнал |
 | [`analytics/README-UA.md`](analytics/README-UA.md) | Аналіз трафіку: що він вимірює і як запустити його на датасеті |
-| [`.github/workflows/README-UA.md`](.github/workflows/README-UA.md) | CI-воркфлоу і як запустити добовий live-тест на реальних серверах Linux і Windows |
+| [`.github/workflows/README-UA.md`](.github/workflows/README-UA.md) | CI-воркфлоу і як запустити добовий live-тест на GitHub-hosted раннерах Linux і Windows |
 | [`Result_Log.md`](Result_Log.md) | Виміряні результати |
 
 ## Структура репозиторію
@@ -63,6 +89,26 @@ Live-рядки отримано з добового прогону на реа�
 | `tests/e2e`, `docker/` | Скрипти й образи для наскрізних і live-тестів |
 | `analytics/` | Аналіз трафіку, поза застосунком |
 
+## Основні класи і файли
+
+| Клас / файл | Призначення |
+|---|---|
+| `src/Monitoring.Shared/Filters/SwingFilter.cs` | Фільтр Swing: кусково-лінійна апроксимація з похибкою не більше epsilon |
+| `src/Monitoring.Shared/Filters/DeadbandFilter.cs` | Фільтр Deadband: надсилає точку, коли значення відходить більше ніж на epsilon |
+| `src/Monitoring.Shared/Gorilla/GorillaEncoder.cs`, `GorillaDecoder.cs` | Кодек Gorilla: delta-of-delta для міток часу, XOR для значень |
+| `src/Monitoring.Shared/Reconstruction/SignalReconstructor.cs` | Відновлення сигналу між вузлами, спільне для бекенду, тестів і replay |
+| `src/Monitoring.Shared/Protocol/BatchEnvelopeWriter.cs`, `BatchEnvelopeReader.cs` | Запис і читання бінарного конверта пакета |
+| `src/Monitoring.Agent/Worker.cs` | Цикл агента: такт 1 Гц і таймер відправлення |
+| `src/Monitoring.Agent/Collectors/` | Збирачі метрик для Linux (`/proc`) і Windows (PDH) |
+| `src/Monitoring.Agent/Pipeline/SeriesPipeline.cs`, `BatchAssembler.cs` | Фільтр, якорі й кодер для кожної метрики; складання пакета |
+| `src/Monitoring.Agent/Outbox/SqliteOutbox.cs`, `Transport/OutboxSender.cs` | Локальна черга пакетів і їх відправлення з повторами |
+| `src/Monitoring.Backend/Auth/AgentTokenAuthenticationHandler.cs` | Перевірка токена агента |
+| `src/Monitoring.Backend/Enrollment/EnrollmentService.cs` | Обмін коду реєстрації на токен агента |
+| `src/Monitoring.Backend/Ingest/BatchValidator.cs`, `IngestService.cs` | Перевірка пакета, декодування, відновлення й запис в одній транзакції |
+| `src/Monitoring.Backend/Metrics/MetricQueryService.cs` | Серії для графіків через `time_bucket` |
+| `src/Monitoring.Web/src/pages/HostList.tsx`, `HostDetail.tsx`, `ArchivedHosts.tsx` | Сторінки вебінтерфейсу |
+| `src/Monitoring.Web/src/components/MetricChart.tsx`, `HostDangerZone.tsx` | Графік метрики; відкликання, архівування й видалення хоста |
+
 ## Як запустити
 
 ### Що потрібно
@@ -73,6 +119,13 @@ Live-рядки отримано з добового прогону на реа�
 | .NET 10 SDK | збирання та локальний запуск бекенду й агента |
 | Node.js 24 | локальний запуск вебінтерфейсу |
 | Python 3.12 або новіший | лише аналіз трафіку (`analytics/`) |
+
+### Клонуйте репозиторій
+
+```bash
+git clone https://github.com/MikeSydo/crossplatform-server-monitoring.git
+cd crossplatform-server-monitoring
+```
 
 ### 1. Налаштуйте облікові дані бази даних
 
@@ -303,5 +356,111 @@ npm test
 python -m unittest discover -s analytics/tests
 ```
 
-Сам аналіз трафіку, на датасеті й на реальних серверах, описано в `analytics/README-UA.md` і
+Сам аналіз трафіку, на датасеті й на GitHub-hosted раннерах, описано в `analytics/README-UA.md` і
 `.github/workflows/README-UA.md`.
+
+## Приклади API
+
+Повний перелік ендпоінтів наведено в розділі 3 `ARCHITECTURE.md`; у Development бекенд також віддає Swagger UI.
+
+**POST /api/hosts** створює хост і повертає перший код реєстрації:
+
+```json
+{ "displayName": "web-01" }
+```
+
+Відповідь:
+
+```json
+{ "hostId": "0193a5c2-...", "enrollmentCode": "<CODE>", "expiresAt": "2026-12-12T10:30:00+00:00" }
+```
+
+**POST /api/agent/enroll** обмінює код на токен агента (це робить команда `enroll` агента):
+
+```json
+{ "code": "<CODE>", "hostname": "web-01", "osFamily": "Linux", "osVersion": "Ubuntu 24.04", "agentVersion": "1.0.0" }
+```
+
+Відповідь: `{ "hostId": "0193a5c2-...", "token": "mst_..." }`. Токен повертається лише один раз.
+
+**POST /api/agent/batches** приймає бінарний пакет із заголовком `Authorization: Bearer mst_...`; відповідь `202`
+для нового пакета і `200` для повтору.
+
+**GET /api/hosts** повертає список хостів:
+
+```json
+[{ "id": "0193a5c2-...", "displayName": "web-01", "hostname": "web-01", "osFamily": "Linux", "status": "Online", "lastSeenAt": "2026-12-12T10:05:12+00:00" }]
+```
+
+**GET /api/hosts/{id}/metrics/{kind}?from=&to=&maxPoints=** повертає серію для графіка:
+
+```json
+{ "kind": "cpu.usage", "unit": "%", "instance": "", "bucketSeconds": 8, "points": [{ "ts": "2026-12-12T10:00:00+00:00", "value": 3.4 }] }
+```
+
+Також є `POST /api/hosts/{id}/enrollment-codes`, `POST /api/hosts/{id}/revoke`, `POST /api/hosts/{id}/archive`,
+`POST /api/hosts/{id}/unarchive`, `DELETE /api/hosts/{id}` і `GET /api/hosts/{id}/metrics/latest`.
+
+## Інструкція для користувача
+
+1. **Список хостів** (Hosts): назва, ім'я машини, ОС, статус і час останньої активності кожного хоста; пошук і
+   фільтр за статусом. Кнопка **Create host** відкриває діалог створення хоста.
+2. **Створення хоста:** введіть назву й натисніть Create. Діалог один раз показує код реєстрації (дійсний 30 хвилин) і
+   готову команду `enroll` для агента. Хост має статус `Pending`, доки агент не зареєструється.
+3. **Сторінка хоста:** відомості про хост, картки поточних значень п'яти метрик і графіки з вибором проміжку від
+   15 хвилин до 7 діб. Пауза в даних показується розривом графіка.
+4. **Небезпечні дії** внизу сторінки хоста: **Revoke** відкликає токен агента (статус `Revoked`), **Archive** ховає
+   хост зі списку зі збереженням даних, **Delete** остаточно видаляє хост і всі його дані після введення точної назви.
+5. **Archived:** список архівованих хостів, звідки хост можна повернути.
+
+## Скриншоти
+
+| Екран | Файл |
+|---|---|
+| Список хостів зі статусами | ![Список хостів](docs/screenshots/main-page.png) |
+| Код реєстрації і команда для агента | ![Код реєстрації](docs/screenshots/enrollment-modal.png) |
+| Хост до реєстрації агента | ![Pending](docs/screenshots/pending-host.png) |
+| Сторінка хоста з поточними значеннями | ![Сторінка хоста](docs/screenshots/online-host-top.png) |
+| Графіки метрик | ![Графіки](docs/screenshots/host-charts-1.png) |
+| Небезпечні дії | ![Небезпечні дії](docs/screenshots/danger-zone.png) |
+| Архівовані хости | ![Архів](docs/screenshots/archived-page.png) |
+
+## Проблеми і рішення
+
+| Проблема | Рішення |
+|---|---|
+| Вебінтерфейс порожній або API повертає 404 на `/api/hosts` | Залиште `ASPNETCORE_ENVIRONMENT=Development` у `.env`: ендпоінти хостів існують лише в Development |
+| `enroll` повертає помилку коду | Код діє 30 хвилин і використовується один раз; видайте новий на сторінці хоста |
+| Агент отримує 401 і зупиняє відправлення | Токен відкликано; зареєструйте агента знову новим кодом, черга пакетів збережеться |
+| Хост став `Offline` | Агент не надсилав даних понад 120 с; перевірте сервіс агента (`journalctl -u monitoring-agent` або журнал подій Windows) |
+| На Windows бракує метрик CPU або мережі | Пошкоджені лічильники продуктивності; виконайте `lodctr /R` у терміналі адміністратора |
+| Агент на іншому сервері не з'єднується з бекендом | Compose публікує бекенд лише на `127.0.0.1:8080`; змініть `ports` або поставте зворотний проксі |
+| Тести бекенду падають на старті | Запустіть Docker: тести піднімають контейнер TimescaleDB |
+
+## Обмеження
+
+- **Вхід користувачів ще не реалізовано.** Вхід користувачів і ролі `Admin` та `Viewer` ще не побудовано. Доки їх
+  немає, ендпоінти хостів і метрик, а з ними й вебінтерфейс, існують лише в Development. Відкривайте такий сервер лише
+  в довіреній мережі.
+- **TLS за замовчуванням немає.** Агент і бекенд спілкуються через HTTP, тому токен агента в заголовку `Authorization`
+  і телеметрія передаються незашифрованими. Поза тестовою мережею поставте перед бекендом зворотний проксі з TLS або
+  увімкніть HTTPS.
+- **Умови дослідження.** Live-числа отримано з одного добового прогону на кожну ОС на віртуальних машинах GitHub
+  Actions із синтетичним навантаженням, а не на виробничих серверах; трейси датасету синтетичні. Головні числа
+  наведено для похибки 1 % від діапазону кожної метрики, а реальний агент використовує абсолютні межі. Враховуються
+  лише тіла HTTP-запитів.
+
+## Використані джерела
+
+- Документація .NET: Worker Services, ASP.NET Core Minimal API (Microsoft Learn)
+- Документація React і MUI
+- Документація TimescaleDB і PostgreSQL
+- Документація Docker Compose і GitHub Actions
+- T. Pelkonen et al. Gorilla: a fast, scalable, in-memory time series database. VLDB, 2015
+- H. Elmeleegy et al. Online piece-wise linear approximation of numerical streams with precision guarantees. VLDB, 2009
+- I. Lazaridis, S. Mehrotra. Capturing sensor-generated time series with quality guarantees. ICDE, 2003
+- RFC 6750 (Bearer Token Usage), RFC 9562 (UUID)
+
+## Ліцензія
+
+Код, документація і датасети поширюються за ліцензією MIT, див. [`LICENSE`](LICENSE).

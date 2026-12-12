@@ -110,14 +110,14 @@ def build(replay: pd.DataFrame, out: Path, flush: int, setting: str, hosts: int,
     (out / "results_log.md").write_text(
         traffic.results_log_markdown(series, configs, GROUP, labels, flush, setting, date, "dataset"), encoding="utf-8")
 
-    traffic_plots.save(traffic_plots.plot_levels(levels, GROUP, f"Dataset: traffic of one host per day (flush {flush} s, {setting})"),
+    traffic_plots.save(traffic_plots.plot_levels(levels, GROUP, traffic_plots.title("levels", "dataset", flush=flush, setting=setting)),
                       out, "levels")
     for profile in sorted(replay["profile"].unique()):
         tradeoff = tables["tradeoff"][tables["tradeoff"]["profile"] == profile]
         gorilla = series[(series["profile"] == profile) & (series["filter"] == "gorilla") & (series["flush_seconds"] == flush)]
-        traffic_plots.save(traffic_plots.plot_tradeoff(tradeoff, gorilla, f"Dataset {profile}: X against Y (flush {flush} s)"),
+        traffic_plots.save(traffic_plots.plot_tradeoff(tradeoff, gorilla, traffic_plots.title("tradeoff", "dataset", group=profile, flush=flush)),
                           out, f"tradeoff-{profile}")
-    traffic_plots.save(traffic_plots.plot_flush(tables["flush"], GROUP, f"Dataset: X against the flush interval ({setting})"), out, "flush")
+    traffic_plots.save(traffic_plots.plot_flush(tables["flush"], GROUP, traffic_plots.title("flush", "dataset", setting=setting)), out, "flush")
     return tables
 
 
@@ -127,8 +127,10 @@ def main() -> int:
     parser.add_argument("--flush", type=int, default=30, help="reference flush interval")
     parser.add_argument("--setting", default="1%", help="reference epsilon level of the lossy filters, for example 1%%")
     parser.add_argument("--hosts", type=int, default=1000, help="fleet size of the illustration table")
+    parser.add_argument("--lang", default="en", choices=sorted(traffic_plots.TEXT), help="language of the figure labels")
     parser.add_argument("--db-sweep", help="run_sweep.py sweep ID to check against the database (needs ANALYTICS_DB_URL)")
     arguments = parser.parse_args()
+    traffic_plots.set_language(arguments.lang)
 
     sweep = arguments.sweep_id or latest_sweep()
     directory = TRAFFIC_DIR / sweep
